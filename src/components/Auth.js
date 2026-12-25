@@ -12,6 +12,7 @@ const Auth = ({ showMessage }) => {
     const [password, setPassword] = useState("");
     const [nickname, setNickname] = useState("");
     const [isRegistering, setIsRegistering] = useState(false);
+    const [isSubmitting, setIsSubmitting] = useState(false);
 
     const handleLogin = async () => {
         try {
@@ -61,6 +62,13 @@ const Auth = ({ showMessage }) => {
         }
     };
 
+    const handleSubmit = async (event) => {
+        event.preventDefault();
+        setIsSubmitting(true);
+        await (isRegistering ? handleRegister() : handleLogin());
+        setIsSubmitting(false);
+    };
+
     return (
         <Box
             display="flex"
@@ -86,44 +94,50 @@ const Auth = ({ showMessage }) => {
                     </Typography>
                 </Box>
 
-                <TextField
-                    label="Email"
-                    variant="outlined"
-                    fullWidth
-                    margin="normal"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                />
-                <TextField
-                    label="Password"
-                    variant="outlined"
-                    fullWidth
-                    margin="normal"
-                    type="password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                />
-                {isRegistering && (
+                <form onSubmit={handleSubmit}>
                     <TextField
-                        label="Nickname"
+                        label="Email"
+                        name="email"
+                        type="email"
+                        autoComplete="email"
+                        required
                         variant="outlined"
                         fullWidth
                         margin="normal"
-                        value={nickname}
-                        onChange={(e) => setNickname(e.target.value)}
-                        inputProps={{ maxLength: NICKNAME_MAX_LENGTH }}
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
                     />
-                )}
+                    <TextField
+                        label="Password"
+                        variant="outlined"
+                        fullWidth
+                        margin="normal"
+                        name="password"
+                        type="password"
+                        autoComplete={isRegistering ? "new-password" : "current-password"}
+                        required
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                    />
+                    {isRegistering && (
+                        <TextField
+                            label="Nickname"
+                            name="nickname"
+                            autoComplete="nickname"
+                            required
+                            variant="outlined"
+                            fullWidth
+                            margin="normal"
+                            value={nickname}
+                            onChange={(e) => setNickname(e.target.value)}
+                            inputProps={{ maxLength: NICKNAME_MAX_LENGTH }}
+                        />
+                    )}
 
-                {isRegistering ? (
-                    <Button variant="contained" color="primary" fullWidth size="large" onClick={handleRegister} sx={{ mt: 2 }}>
-                        Registrati
+                    <Button type="submit" variant="contained" color="primary" fullWidth size="large" disabled={isSubmitting} sx={{ mt: 2 }}>
+                        {isRegistering ? "Registrati" : "Accedi"}
                     </Button>
-                ) : (
-                    <Button variant="contained" color="primary" fullWidth size="large" onClick={handleLogin} sx={{ mt: 2 }}>
-                        Login
-                    </Button>
-                )}
+                </form>
 
                 <Divider sx={{ my: 3 }}>
                     <Typography variant="caption" color="text.secondary">oppure</Typography>
@@ -140,7 +154,7 @@ const Auth = ({ showMessage }) => {
                     Accedi tramite Google
                 </Button>
 
-                <Button color="secondary" fullWidth onClick={() => setIsRegistering(!isRegistering)} sx={{ mt: 2 }}>
+                <Button color="primary" fullWidth onClick={() => setIsRegistering(!isRegistering)} sx={{ mt: 2 }}>
                     {isRegistering ? "Hai già un account? Accedi" : "Non hai un account? Registrati"}
                 </Button>
             </Card>

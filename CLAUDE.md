@@ -13,7 +13,7 @@ npm start                    # dev server against real Firebase project, localho
 npm run start:emulator       # dev server against local Firestore/Auth emulators, Make webhook disabled
 npm run build                # production build to build/
 npm run deploy                # build + publish to GitHub Pages (gh-pages -d build)
-npm test                     # react-scripts / jest test runner (CRA)
+npm test                     # react-scripts / jest test runner (CRA), covers src/availability.js
 npm run test:rules           # run firestore.rules.test.mjs against a Firestore emulator (29 cases)
 ```
 
@@ -25,9 +25,11 @@ There is no lint script; ESLint runs via CRA's built-in `react-app`/`react-app/j
 
 Flat structure, no router, no state library — everything is Firebase listeners + React state.
 
-- `src/App.js` — auth gate and shell. Owns `onAuthStateChanged`, first-login nickname assignment, dark mode toggle/persistence (localStorage), and Master-status lookup. Renders `Auth` when logged out, `Calendar` when logged in.
+- `src/App.js` — auth gate and shell. Owns `onAuthStateChanged`, first-login nickname assignment, dark mode (follows the system until the user picks a theme, then localStorage key `theme`), and Master-status lookup. Renders `Auth` when logged out, `Calendar` when logged in.
 - `src/components/Auth.js` — login/signup screen. On signup, the chosen nickname is stashed in `sessionStorage` under `PENDING_NICKNAME_KEY` (see constants.js) rather than written directly to Firestore; `App.js`'s `onAuthStateChanged` handler is what actually persists it, avoiding a write race between two places touching the same user document.
-- `src/components/Calendar.js` — the whole calendar UI (FullCalendar + MUI dialogs), including bulk multi-day selection, swipe navigation (react-swipeable), the crown indicators (4+ "Disponibile" = big crown, 4+ "Disponibile"+"Forse" = small crown), Master-only session-day toggling, Google Calendar link generation, and the Telegram notification triggers. This file is the app's core logic; most feature changes land here.
+- `src/components/Calendar.js` — FullCalendar wrapper and all calendar state: realtime subscriptions, bulk multi-day selection, swipe navigation (react-swipeable), Master session toggling, saving answers and firing Telegram notifications. Every tap (empty cell or any player's name) goes through `handleDayTap`. Below 600px each day shows one summary event (count + dots) instead of one chip per player, and only the month view is offered.
+- `src/components/DayPanel.js` — bottom sheet for one day: who answered what, the user's own answer (one tap saves), Google Calendar link, Master options. `src/components/StatusButtons.js` holds the three answer buttons shared with the bulk bar.
+- `src/availability.js` — pure logic, no React or Firebase: day grouping, crown rules (4+ "Disponibile" = gold crown, 4+ "Disponibile"+"Forse" = silver crown, absences never remove a crown), notification rules, date formatting. Tested in `availability.test.js`; change thresholds here.
 - `src/firestoreService.js` — all Firestore reads/writes. Real-time data (`events`, `sessionDays`) uses `onSnapshot` subscriptions, not polling. `saveAvailability` batches multi-date writes into one atomic commit. `updateUserNickname` also rewrites the nickname on every past event owned by that user in the same batch.
 - `src/telegramService.js` — posts to a single Make.com webhook URL (`REACT_APP_MAKE_WEBHOOK_URL`) with a `type` field (`session_confirmed`, `five_players`, `status_change`) that the Make.com scenario branches on. The app never talks to the Telegram Bot API directly, so no bot token is ever in the frontend bundle.
 - `src/firebaseConfig.js` — Firebase app init; switches Firestore/Auth to local emulators when `REACT_APP_USE_EMULATOR=true`.
@@ -44,10 +46,10 @@ Flat structure, no router, no state library — everything is Firebase listeners
 
 ### Telegram notification flow
 
-Three trigger points in `Calendar.js`, all going through `telegramService.js` → Make.com webhook → Telegram group:
+Rules live in `notificationFor` (`availability.js`), sending in `Calendar.js`, all going through `telegramService.js` → Make.com webhook → Telegram group:
 1. Master confirms a session day → `session_confirmed`.
-2. A date crosses from <5 to ≥5 "Disponibile" players on save → `five_players` (threshold-crossing only, not on every save above it).
-3. A player changes/removes their status on a date that had already reached 5 "Disponibile" → `status_change`.
+2. A date crosses from <5 to ≥5 "Disponibile" players on save → `five_players` (threshold-crossing only, not on every save above it). Counts before and after the save are read from Firestore, never from the in-memory events, which only cover the visible month.
+3. A player steps back (lowers or removes their answer) on a confirmed session day, or leaves "Disponibile" on a date that had reached 5 → `status_change`.
 
 ## Environment
 

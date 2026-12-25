@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useMemo } from "react";
 import FullCalendar from "@fullcalendar/react";
 import dayGridPlugin from "@fullcalendar/daygrid";
 import interactionPlugin from "@fullcalendar/interaction";
@@ -12,73 +12,84 @@ import {
     EVENT_TYPES
 } from "../firestoreService";
 import { sendTelegramGroupMessage, sendTelegramFivePlayersMessage, sendTelegramStatusChangeMessage } from "../telegramService";
-import { Dialog, DialogTitle, DialogContent, DialogActions, Button, Box, Typography, Divider, IconButton, Tooltip, CircularProgress, Chip, ToggleButtonGroup, ToggleButton } from "@mui/material";
-import AddIcon from '@mui/icons-material/Add';
-import CheckIcon from '@mui/icons-material/Check';
-import CloseIcon from '@mui/icons-material/Close';
-import StarIcon from '@mui/icons-material/Star';
-import CalendarMonthIcon from '@mui/icons-material/CalendarMonth';
+import {
+    FULL_PARTY_SIZE,
+    buildGoogleCalendarUrl,
+    dayIndicator,
+    formatItalianDate,
+    groupByDay,
+    normalizeType,
+    notificationFor,
+    toDateStr
+} from "../availability";
+import { STATUS_COLORS } from "../constants";
+import { Box, Button, Paper, Typography, useMediaQuery } from "@mui/material";
+import LibraryAddCheckIcon from '@mui/icons-material/LibraryAddCheck';
 import itLocale from '@fullcalendar/core/locales/it';
 import { useSwipeable } from 'react-swipeable';
+import DayPanel from "./DayPanel";
+import StatusButtons from "./StatusButtons";
 
-// Orario di default della sessione (usato sia per il link nel messaggio Telegram
-// sia per il pulsante "Aggiungi a Google Calendar")
-const SESSION_START_TIME = "210000";
-const SESSION_END_TIME = "233000";
-// Niente "&" nel titolo: su mobile il link passa per una decodifica in più e "&"
-// diventa un separatore di parametri, troncando il titolo a "Sessione D".
-const SESSION_TITLE = "Sessione DnD";
+const DESKTOP_TOOLBAR = { left: 'prev,next', center: 'title', right: 'today,dayGridMonth,dayGridWeek,dayGridDay' };
+// Su mobile una riga sola: il dettaglio del giorno è nel pannello, le altre viste non servono
+const MOBILE_TOOLBAR = { left: 'prev', center: 'title', right: 'today,next' };
 
-// Soglia oltre la quale scatta la notifica "gruppo al completo"
-const FULL_PARTY_SIZE = 5;
-
-const COLORS = {
-    Disponibile: "#34A853",
-    Forse: "#F4B400",
-    Assente: "#EA4335"
+// Riassunto del giorno per le celle strette: un pallino a testa e i disponibili sul totale delle risposte
+const renderDaySummary = ({ event }) => {
+    const { day } = event.extendedProps;
+    const answers = EVENT_TYPES.flatMap(type => day[type].map(() => type));
+    const label = EVENT_TYPES.filter(type => day[type].length > 0).map(type => `${type}: ${day[type].length}`).join(", ");
+    return (
+        <span className="day-summary-content" role="img" aria-label={label}>
+            <span className="day-summary-count">{day.Disponibile.length}/{answers.length}</span>
+            <span className="day-summary-dots">
+                {answers.map((type, index) => <span key={index} className={`status-dot status-dot-${type}`} />)}
+            </span>
+        </span>
+    );
 };
 
-const colorForType = (eventType) => {
-    if (eventType === "Disponibile") return COLORS.Disponibile;
-    // "Disponibilità Limitata" è un vecchio tipo rimasto su dati storici
-    if (eventType === "Forse" || eventType === "Disponibilità Limitata") return COLORS.Forse;
-    return COLORS.Assente;
-};
-
-// Converte una Date locale in "YYYY-MM-DD" senza passare da UTC
-const toDateStr = (date) =>
-    `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-
-const formatItalianDate = (dateStr) => {
-    const [year, month, day] = dateStr.split('-').map(Number);
-    return new Intl.DateTimeFormat('it-IT', {
-        weekday: 'long',
-        day: '2-digit',
-        month: '2-digit',
-        year: 'numeric'
-    }).format(new Date(year, month - 1, day));
-};
-
-const buildGoogleCalendarUrl = (dateStr) => {
-    const compact = dateStr.replace(/-/g, '');
-    const dates = `${compact}T${SESSION_START_TIME}/${compact}T${SESSION_END_TIME}`;
-    return `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(SESSION_TITLE)}&dates=${dates}`;
-};
-
-const Calendar = ({ user, darkMode, setDarkMode, showMessage, isMaster }) => {
+const Calendar = ({ user, showMessage, isMaster }) => {
     const [events, setEvents] = useState([]);
     const [sessionDays, setSessionDays] = useState([]);
     const [visibleRange, setVisibleRange] = useState(null);
-    const [open, setOpen] = useState(false);
+    // La data resta valorizzata anche a pannello chiuso: serve durante l'animazione di chiusura
+    const [panelDate, setPanelDate] = useState(null);
+    const [isPanelOpen, setIsPanelOpen] = useState(false);
     const [isBulkMode, setIsBulkMode] = useState(false);
     const [selectedDates, setSelectedDates] = useState([]);
-    const [existingEvent, setExistingEvent] = useState(null);
-    const [eventType, setEventType] = useState("");
     const [isProcessingSession, setIsProcessingSession] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
     const calendarRef = React.useRef(null);
     const [swipeOffset, setSwipeOffset] = useState(0);
     const [isAnimating, setIsAnimating] = useState(false);
+    const isMobile = useMediaQuery(theme => theme.breakpoints.down('sm'), { noSsr: true });
+
+    const days = useMemo(() => groupByDay(events), [events]);
+
+    const calendarEvents = useMemo(() => {
+        if (isMobile) {
+            return Object.entries(days).map(([date, day]) => ({
+                id: date,
+                start: date,
+                day,
+                classNames: ['day-summary'],
+                backgroundColor: 'transparent'
+            }));
+        }
+        return events.map(event => {
+            const type = normalizeType(event.eventType);
+            const { bg, text } = STATUS_COLORS[type] || STATUS_COLORS.Assente;
+            return {
+                id: event.id,
+                title: event.nickname,
+                start: event.date,
+                backgroundColor: bg,
+                textColor: text,
+                order: EVENT_TYPES.indexOf(type)
+            };
+        });
+    }, [events, days, isMobile]);
 
     // Aggiorna l'intervallo visibile quando si cambia mese/vista.
     // Confronto sui valori per non rigenerare l'oggetto (e la sottoscrizione) inutilmente.
@@ -90,6 +101,14 @@ const Calendar = ({ user, darkMode, setDarkMode, showMessage, isMaster }) => {
         );
     }, []);
 
+    // Passando a mobile (es. rotazione) si torna al mese: lì i pulsanti di vista non ci sono
+    useEffect(() => {
+        if (!isMobile) return;
+        // Fuori dal ciclo di render: FullCalendar usa flushSync quando cambia vista
+        const timer = setTimeout(() => calendarRef.current?.getApi().changeView('dayGridMonth'));
+        return () => clearTimeout(timer);
+    }, [isMobile]);
+
     // Ascolto realtime limitato alle date effettivamente mostrate
     useEffect(() => {
         if (!user || !visibleRange) return;
@@ -97,16 +116,7 @@ const Calendar = ({ user, darkMode, setDarkMode, showMessage, isMaster }) => {
         const unsubscribe = subscribeToEvents(
             visibleRange.start,
             visibleRange.end,
-            (eventList) => {
-                setEvents(eventList.map(event => ({
-                    id: event.id,
-                    title: event.nickname,
-                    start: event.date,
-                    color: colorForType(event.eventType),
-                    userId: event.userId,
-                    eventType: event.eventType
-                })));
-            },
+            setEvents,
             () => showMessage("Impossibile caricare le disponibilità.", "error")
         );
 
@@ -122,120 +132,54 @@ const Calendar = ({ user, darkMode, setDarkMode, showMessage, isMaster }) => {
         return () => unsubscribe();
     }, [user, showMessage]);
 
-    // La selezione riparte vuota sia entrando sia uscendo dalla modalità multipla:
-    // altrimenti il giorno aperto poco prima resterebbe spuntato senza averlo scelto.
-    useEffect(() => {
+    const ownEvent = events.find(event => event.date === panelDate && event.userId === user.uid);
+
+    const exitBulkMode = () => {
+        setIsBulkMode(false);
         setSelectedDates([]);
-    }, [isBulkMode]);
-
-    const closeDialog = () => {
-        setOpen(false);
-        setExistingEvent(null);
-        setEventType("");
     };
 
-    const handleDateClick = (info) => {
+    // Unico punto d'ingresso per i tap: sulla cella vuota o su un nome, proprio o altrui
+    const handleDayTap = (dateStr) => {
         if (isBulkMode) {
-            setSelectedDates(prev => prev.includes(info.dateStr)
-                ? prev.filter(d => d !== info.dateStr)
-                : [...prev, info.dateStr]);
+            setSelectedDates(prev => prev.includes(dateStr)
+                ? prev.filter(d => d !== dateStr)
+                : [...prev, dateStr]);
             return;
         }
-
-        const clickedDate = info.dateStr;
-        // Solo il PROPRIO evento va aperto in modifica: quelli altrui non sono modificabili
-        const ownEventOnDate = events.find(
-            event => event.start === clickedDate && event.userId === user.uid
-        );
-
-        setSelectedDates([clickedDate]);
-        setExistingEvent(ownEventOnDate || null);
-        setEventType(ownEventOnDate ? ownEventOnDate.eventType : "");
-        setOpen(true);
-    };
-
-    const eventClassNames = (arg) => {
-        if (arg.event.extendedProps.userId !== user.uid) {
-            return 'not-clickable-event';
-        }
-        return 'clickable-event';
-    };
-
-    const handleEventClick = (info) => {
-        const eventClicked = events.find(event => event.id === info.event.id);
-
-        if (eventClicked && eventClicked.userId !== user.uid) {
-            return;
-        }
-
-        if (isBulkMode) {
-            setSelectedDates(prev => prev.includes(info.event.startStr)
-                ? prev.filter(d => d !== info.event.startStr)
-                : [...prev, info.event.startStr]);
-            return;
-        }
-
-        if (eventClicked) {
-            setSelectedDates([eventClicked.start]);
-            setExistingEvent(eventClicked);
-            setEventType(eventClicked.eventType);
-            setOpen(true);
-        }
+        setPanelDate(dateStr);
+        setIsPanelOpen(true);
     };
 
     const dayCellClassNames = (arg) => {
-        const formattedDate = toDateStr(arg.date);
+        const dateStr = toDateStr(arg.date);
+        const classes = [];
 
-        let classes = [];
         if (isBulkMode) {
             classes.push('bulk-mode-active');
-            if (selectedDates.includes(formattedDate)) {
-                classes.push('bulk-selected');
-            }
+            if (selectedDates.includes(dateStr)) classes.push('bulk-selected');
         }
+        if (sessionDays.includes(dateStr)) classes.push('session-day');
 
-        const dayEvents = events.filter(e => e.start === formattedDate);
-        const countDisponibile = dayEvents.filter(e => e.color === COLORS.Disponibile).length;
-        const countForse = dayEvents.filter(e => e.color === COLORS.Forse).length;
-        const countAssente = dayEvents.filter(e => e.color === COLORS.Assente).length;
+        const indicator = dayIndicator(days[dateStr]);
+        if (indicator) classes.push(`has-${indicator}`);
 
-        if (sessionDays.includes(formattedDate)) {
-            classes.push('session-day');
-        }
-
-        if (countAssente === 0) {
-            if (countDisponibile >= 4) {
-                classes.push('has-big-crown');
-            } else if ((countDisponibile + countForse) >= 4) {
-                classes.push('has-small-crown');
-            }
-        } else {
-            classes.push('has-forse');
-            classes.push('has-forse-icon');
-        }
-
-        return classes.join(' ');
+        return classes;
     };
 
     const handleToggleSessionDay = async () => {
-        const dateStr = selectedDates[0];
+        const dateStr = panelDate;
         setIsProcessingSession(true);
         try {
             const isAdded = await toggleSessionDay(dateStr);
             if (isAdded) {
                 showMessage("Giorno sessione impostato! Invio notifica...", "info");
 
-                const formattedDate = formatItalianDate(dateStr);
-
-                // Lista giocatori disponibili o "forse"
-                const availablePlayers = events
-                    .filter(e => e.start === dateStr && (e.color === COLORS.Disponibile || e.color === COLORS.Forse))
-                    .map(e => e.title);
-
+                const day = days[dateStr];
                 const telegramSent = await sendTelegramGroupMessage(
-                    formattedDate,
+                    formatItalianDate(dateStr),
                     user.nickname,
-                    availablePlayers,
+                    day ? [...day.Disponibile, ...day.Forse] : [],
                     buildGoogleCalendarUrl(dateStr)
                 );
 
@@ -252,95 +196,76 @@ const Calendar = ({ user, darkMode, setDarkMode, showMessage, isMaster }) => {
             showMessage("Errore nell'impostare il giorno sessione.", "error");
         } finally {
             setIsProcessingSession(false);
-            closeDialog();
         }
     };
 
-    const handleEventSelection = async () => {
-        if (!EVENT_TYPES.includes(eventType)) {
-            showMessage("Seleziona un tipo di disponibilità.", "warning");
-            return;
-        }
-        if (selectedDates.length === 0) {
-            showMessage("Nessuna data selezionata.", "warning");
-            return;
-        }
+    // Invia le notifiche Telegram dovute a un cambio di risposta già salvato
+    const notifyChange = async (dateStr, previousType, newType, before) => {
+        const change = { previousType, newType, before, isSession: sessionDays.includes(dateStr) };
+        const formattedDate = formatItalianDate(dateStr);
 
-        const wasEditing = Boolean(existingEvent);
-        setIsSaving(true);
-        try {
-            // Conteggi PRIMA della modifica, per capire quali soglie vengono attraversate
-            const previousCounts = new Map();
-            const wasAvailable = new Map();
-            for (const dateStr of selectedDates) {
-                const availableOnDate = events.filter(e => e.start === dateStr && e.color === COLORS.Disponibile);
-                previousCounts.set(dateStr, availableOnDate.length);
-                wasAvailable.set(dateStr, availableOnDate.some(e => e.userId === user.uid));
+        if (newType === "Disponibile") {
+            const { count, players } = await countAvailableOnDate(dateStr);
+            if (notificationFor({ ...change, after: count }) === "five_players") {
+                const sent = await sendTelegramFivePlayersMessage(formattedDate, players);
+                showMessage(
+                    `Raggiunti ${FULL_PARTY_SIZE} giocatori per ${formattedDate}.${sent ? " Notifica Telegram inviata!" : ""}`,
+                    "success"
+                );
             }
+        } else if (notificationFor(change) === "status_change") {
+            await sendTelegramStatusChangeMessage(formattedDate, user.nickname, newType || "Cancellata");
+        }
+    };
 
-            await saveAvailability(user.uid, user.nickname, selectedDates, eventType);
-
-            setSelectedDates([]);
-            setIsBulkMode(false);
-            closeDialog();
-            showMessage(wasEditing ? "Evento aggiornato!" : "Eventi salvati con successo!", "success");
-
-            for (const dateStr of selectedDates) {
-                const previousCount = previousCounts.get(dateStr);
-                const formattedDate = formatItalianDate(dateStr);
-
-                if (eventType === "Disponibile" && !wasAvailable.get(dateStr)) {
-                    // Notifica solo quando si ATTRAVERSA la soglia, non a ogni salvataggio sopra di essa
-                    const { count, players } = await countAvailableOnDate(dateStr);
-                    if (previousCount < FULL_PARTY_SIZE && count >= FULL_PARTY_SIZE) {
-                        const sent = await sendTelegramFivePlayersMessage(formattedDate, players);
-                        showMessage(
-                            sent
-                                ? `Raggiunti ${FULL_PARTY_SIZE} giocatori per il ${formattedDate}. Notifica Telegram inviata!`
-                                : `Raggiunti ${FULL_PARTY_SIZE} giocatori per il ${formattedDate}.`,
-                            "success"
-                        );
-                    }
-                } else if (eventType !== "Disponibile" && wasAvailable.get(dateStr) && previousCount >= FULL_PARTY_SIZE) {
-                    await sendTelegramStatusChangeMessage(formattedDate, user.nickname, eventType);
-                }
+    // Salva (o rimuove, con newType null) la risposta e poi notifica.
+    // Restituisce true se il salvataggio è andato a buon fine.
+    const changeAvailability = async (dates, newType) => {
+        setIsSaving(true);
+        let before, previousTypes;
+        try {
+            // Conteggi PRIMA della modifica, letti da Firestore: le date selezionate
+            // possono stare fuori dal mese visibile
+            before = await Promise.all(dates.map(countAvailableOnDate));
+            if (newType) {
+                previousTypes = await saveAvailability(user.uid, user.nickname, dates, newType);
+            } else {
+                await deleteEvent(ownEvent.id, user.uid);
+                previousTypes = new Map([[ownEvent.date, ownEvent.eventType]]);
             }
         } catch (error) {
-            console.error("handleEventSelection error:", error);
-            showMessage(error.message || "Errore nel salvataggio.", "error");
+            console.error("changeAvailability error:", error);
+            showMessage("Risposta non salvata. Controlla la connessione e riprova.", "error");
+            return false;
         } finally {
             setIsSaving(false);
         }
-    };
 
-    const handleDeleteEvent = async () => {
-        if (!existingEvent) return;
-
+        // La risposta è salvata: un errore da qui in poi riguarda solo le notifiche
         try {
-            const wasAvailable = existingEvent.eventType === "Disponibile";
-            const previousCount = events.filter(
-                e => e.start === existingEvent.start && e.color === COLORS.Disponibile
-            ).length;
-            const notifyDrop = wasAvailable && previousCount >= FULL_PARTY_SIZE;
-            const droppedDateStr = existingEvent.start;
-
-            await deleteEvent(existingEvent.id, user.uid);
-            closeDialog();
-            showMessage("Evento eliminato con successo", "info");
-
-            if (notifyDrop) {
-                await sendTelegramStatusChangeMessage(formatItalianDate(droppedDateStr), user.nickname, "Cancellata");
+            for (const [index, dateStr] of dates.entries()) {
+                await notifyChange(dateStr, previousTypes.get(dateStr), newType, before[index].count);
             }
         } catch (error) {
-            console.error("handleDeleteEvent error:", error);
-            showMessage(error.message || "Non sei autorizzato a cancellare questo evento.", "error");
-            closeDialog();
+            console.error("notifyChange error:", error);
         }
+        return true;
+    };
+
+    const handleSelectStatus = (type) => {
+        if (ownEvent?.eventType !== type) changeAvailability([panelDate], type);
+    };
+
+    const handleBulkSave = async (type) => {
+        const count = selectedDates.length;
+        const saved = await changeAvailability(selectedDates, type);
+        if (!saved) return;
+        exitBulkMode();
+        showMessage(`${type}: ${count === 1 ? "1 giorno salvato" : `${count} giorni salvati`}.`, "success");
     };
 
     const handleAddToGoogleCalendar = () => {
-        if (!selectedDates || selectedDates.length === 0) return;
-        window.open(buildGoogleCalendarUrl(selectedDates[0]), '_blank', 'noopener,noreferrer');
+        window.open(buildGoogleCalendarUrl(panelDate), '_blank', 'noopener,noreferrer');
     };
 
     const handlers = useSwipeable({
@@ -385,8 +310,6 @@ const Calendar = ({ user, darkMode, setDarkMode, showMessage, isMaster }) => {
         trackMouse: false
     });
 
-    const selectedDate = selectedDates[0];
-
     // react-swipeable non gestisce il touchcancel (tipico su mobile quando il browser
     // prende il controllo per lo scroll verticale): senza questo reset il calendario
     // resta storto finché non si fa un altro swipe.
@@ -396,221 +319,117 @@ const Calendar = ({ user, darkMode, setDarkMode, showMessage, isMaster }) => {
 
     return (
         <div {...handlers} onTouchCancel={handleTouchCancel} style={{ overflow: "hidden" }}>
-            <Box display="flex" justifyContent="center" mb={2} mt={1} gap={1} flexWrap="wrap">
-                {/* Legenda Colori */}
-                <Chip size="small" label="Disponibile" sx={{ bgcolor: COLORS.Disponibile, color: '#fff', fontWeight: 500 }} />
-                <Chip size="small" label="Forse" sx={{ bgcolor: COLORS.Forse, color: '#fff', fontWeight: 500 }} />
-                <Chip size="small" label="Assente" sx={{ bgcolor: COLORS.Assente, color: '#fff', fontWeight: 500 }} />
-            </Box>
-            <div
-                style={{
-                    transform: `translateX(${swipeOffset}px)`,
-                    transition: isAnimating ? "transform 0.3s ease-out, opacity 0.3s ease-out" : "none",
-                    opacity: isAnimating && Math.abs(swipeOffset) > 20 ? 0.3 : 1
-                }}
-            >
-                <FullCalendar
-                    ref={calendarRef}
-                    plugins={[dayGridPlugin, interactionPlugin]}
-                    initialView="dayGridMonth"
-                    events={events}
-                    datesSet={handleDatesSet}
-                    dayCellClassNames={dayCellClassNames}
-                    eventClassNames={eventClassNames}
-                    dateClick={handleDateClick}
-                    eventClick={handleEventClick}
-                    height="auto"
-                    headerToolbar={{
-                        left: 'prev,next',
-                        center: 'title',
-                        right: 'today,dayGridMonth,dayGridWeek,dayGridDay'
-                    }}
-                    buttonText={{
-                        today: 'Oggi',
-                        month: 'Mese',
-                        week: 'Settimana',
-                        day: 'Giorno'
-                    }}
-                    locale={itLocale}
-                    dayHeaderContent={(args) => args.text.charAt(0).toUpperCase() + args.text.slice(1)}
-                    titleFormat={{ year: 'numeric', month: 'long' }}
-                />
-            </div>
-            <Dialog open={open} onClose={closeDialog}>
-                <DialogTitle>
-                    {existingEvent
-                        ? `Modifica Evento (${selectedDate})`
-                        : isBulkMode
-                            ? `Aggiungi Eventi (Selezionati ${selectedDates.length} giorni)`
-                            : `Aggiungi Evento (${selectedDate})`
-                    }
-                </DialogTitle>
-                <DialogContent>
-                    <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>
-                        Tipo di Evento
-                    </Typography>
-                    <ToggleButtonGroup
-                        exclusive
-                        fullWidth
-                        value={eventType}
-                        onChange={(e, newValue) => newValue && setEventType(newValue)}
-                        sx={{ mb: 1 }}
-                    >
+            {/* Su mobile legenda e selezione multipla stanno sotto il calendario */}
+            <Box display="flex" flexDirection="column" sx={{ pb: isBulkMode ? 20 : 2 }}>
+                <Box
+                    display="flex"
+                    flexWrap="wrap"
+                    alignItems="center"
+                    justifyContent="space-between"
+                    gap={2}
+                    sx={{ order: { xs: 1, sm: 0 }, my: { xs: 2, sm: 1 }, px: 1 }}
+                >
+                    <Box component="ul" className="legend">
                         {EVENT_TYPES.map(type => (
-                            <ToggleButton
-                                key={type}
-                                value={type}
-                                sx={{
-                                    '&.Mui-selected, &.Mui-selected:hover': {
-                                        bgcolor: colorForType(type),
-                                        color: '#fff',
-                                    }
-                                }}
-                            >
-                                {type}
-                            </ToggleButton>
+                            <li key={type}><span className={`status-dot status-dot-${type}`} aria-hidden="true" />{type}</li>
                         ))}
-                    </ToggleButtonGroup>
-                    {existingEvent && (
-                        <Button onClick={handleDeleteEvent} color="error" disabled={isSaving} sx={{ mt: 1 }}>
-                            Elimina Evento
-                        </Button>
-                    )}
-
-                    {!isBulkMode && sessionDays.includes(selectedDate) && (
-                        <>
-                            <Divider sx={{ my: 1 }} />
-                            <Button
-                                variant="contained"
-                                fullWidth
-                                onClick={handleAddToGoogleCalendar}
-                                startIcon={<CalendarMonthIcon />}
-                                sx={{ mt: 1, mb: 1, bgcolor: '#4285F4', '&:hover': { bgcolor: '#3367D6' } }}
-                            >
-                                Aggiungi a Google Calendar
-                            </Button>
-                        </>
-                    )}
-
-                    {isMaster && !isBulkMode && (
-                        <>
-                            <Divider sx={{ my: 2 }} />
-                            <Typography variant="subtitle2" color="primary" gutterBottom>
-                                Opzioni Master
-                            </Typography>
-                            <Button
-                                variant={sessionDays.includes(selectedDate) ? "outlined" : "contained"}
-                                color="warning"
-                                fullWidth
-                                onClick={handleToggleSessionDay}
-                                disabled={isProcessingSession}
-                                startIcon={<StarIcon />}
-                            >
-                                {sessionDays.includes(selectedDate) ? "Rimuovi Giorno Sessione" : "Imposta Giorno Sessione"}
-                            </Button>
-                        </>
-                    )}
-                </DialogContent>
-                <DialogActions>
-                    <Button onClick={closeDialog} color="inherit" disabled={isSaving}>Annulla</Button>
-                    <Button onClick={handleEventSelection} color="primary" disabled={isProcessingSession || isSaving}>
-                        {isSaving ? <CircularProgress size={20} sx={{ mr: 1 }} /> : null}
-                        {isSaving ? "Salvando..." : (existingEvent ? "Aggiorna Evento" : "Aggiungi Evento")}
+                        <li><span className="legend-crown" aria-hidden="true">👑</span>Almeno 4 disponibili</li>
+                        <li><span className="legend-crown legend-crown-silver" aria-hidden="true">👑</span>Almeno 4 con i forse</li>
+                        <li><span className="legend-session" aria-hidden="true" />Sessione</li>
+                    </Box>
+                    <Button
+                        variant="contained"
+                        startIcon={<LibraryAddCheckIcon />}
+                        onClick={() => setIsBulkMode(true)}
+                        disabled={isBulkMode}
+                        sx={{ width: { xs: '100%', sm: 'auto' } }}
+                    >
+                        Seleziona più giorni
                     </Button>
-                </DialogActions>
-            </Dialog>
-
-            {/* Pulsanti Fluttuanti (Selezione Multipla) */}
-            <Box
-                display="flex"
-                flexDirection={{ xs: 'column-reverse', sm: 'row' }}
-                alignItems="center"
-                gap={1.5}
-                sx={{
-                    position: 'fixed',
-                    bottom: { xs: 20, sm: 30 },
-                    right: { xs: 20, sm: 30 },
-                    zIndex: 1000
-                }}
-            >
-                {!isBulkMode ? (
-                    <Tooltip title="Selezione Multipla" placement="left">
-                        <IconButton
-                            onClick={() => setIsBulkMode(true)}
-                            sx={{
-                                bgcolor: 'primary.main',
-                                color: 'white',
-                                width: { xs: 56, sm: 64 },
-                                height: { xs: 56, sm: 64 },
-                                transition: 'transform 0.15s ease, background-color 0.15s ease',
-                                '&:hover': { bgcolor: 'primary.dark', transform: 'scale(1.05)' },
-                                boxShadow: 3
-                            }}
-                        >
-                            <AddIcon sx={{ fontSize: { xs: 30, sm: 36 } }} />
-                        </IconButton>
-                    </Tooltip>
-                ) : (
-                    <>
-                        <Tooltip title="Conferma Giorni" placement="top">
-                            <span>
-                                <IconButton
-                                    onClick={() => {
-                                        setExistingEvent(null);
-                                        setEventType("");
-                                        setOpen(true);
-                                    }}
-                                    disabled={selectedDates.length === 0}
-                                    sx={{
-                                        bgcolor: selectedDates.length > 0 ? 'success.main' : 'action.disabledBackground',
-                                        color: 'white',
-                                        width: { xs: 50, sm: 56 },
-                                        height: { xs: 50, sm: 56 },
-                                        '&:hover': { bgcolor: 'success.dark' },
-                                        '&.Mui-disabled': { bgcolor: 'action.disabledBackground', color: 'text.disabled' },
-                                        boxShadow: 3
-                                    }}
-                                >
-                                    <CheckIcon fontSize="large" />
-                                </IconButton>
-                            </span>
-                        </Tooltip>
-
-                        {selectedDates.length > 0 && (
-                            <Box sx={{
-                                bgcolor: 'background.paper',
-                                color: 'text.primary',
-                                borderRadius: '20px',
-                                px: 2,
-                                py: 1,
-                                boxShadow: 2,
-                                fontWeight: 'bold'
-                            }}>
-                                {selectedDates.length} g
-                            </Box>
-                        )}
-
-                        <Tooltip title="Annulla Selezione" placement="top">
-                            <IconButton
-                                onClick={() => {
-                                    setIsBulkMode(false);
-                                    setSelectedDates([]);
-                                }}
-                                sx={{
-                                    bgcolor: 'error.main',
-                                    color: 'white',
-                                    width: { xs: 50, sm: 56 },
-                                    height: { xs: 50, sm: 56 },
-                                    boxShadow: 3,
-                                    '&:hover': { bgcolor: 'error.dark' }
-                                }}
-                            >
-                                <CloseIcon fontSize="large" />
-                            </IconButton>
-                        </Tooltip>
-                    </>
-                )}
+                </Box>
+                <div
+                    style={{
+                        transform: `translateX(${swipeOffset}px)`,
+                        transition: isAnimating ? "transform 0.3s ease-out, opacity 0.3s ease-out" : "none",
+                        opacity: isAnimating && Math.abs(swipeOffset) > 20 ? 0.3 : 1
+                    }}
+                >
+                    <FullCalendar
+                        ref={calendarRef}
+                        plugins={[dayGridPlugin, interactionPlugin]}
+                        initialView="dayGridMonth"
+                        events={calendarEvents}
+                        eventOrder="order,title"
+                        eventContent={isMobile ? renderDaySummary : undefined}
+                        datesSet={handleDatesSet}
+                        dayCellClassNames={dayCellClassNames}
+                        dateClick={(info) => handleDayTap(info.dateStr)}
+                        eventClick={(info) => handleDayTap(info.event.startStr)}
+                        height="auto"
+                        fixedWeekCount={false}
+                        headerToolbar={isMobile ? MOBILE_TOOLBAR : DESKTOP_TOOLBAR}
+                        buttonText={{
+                            today: 'Oggi',
+                            month: 'Mese',
+                            week: 'Settimana',
+                            day: 'Giorno'
+                        }}
+                        locale={itLocale}
+                        dayHeaderContent={(args) => args.text.charAt(0).toUpperCase() + args.text.slice(1)}
+                        titleFormat={{ year: 'numeric', month: 'long' }}
+                    />
+                </div>
             </Box>
+
+            <DayPanel
+                open={isPanelOpen}
+                date={panelDate}
+                day={days[panelDate]}
+                ownType={ownEvent ? normalizeType(ownEvent.eventType) : null}
+                isSession={sessionDays.includes(panelDate)}
+                isMaster={isMaster}
+                isSaving={isSaving}
+                isProcessingSession={isProcessingSession}
+                onClose={() => setIsPanelOpen(false)}
+                onSelect={handleSelectStatus}
+                onRemove={() => changeAvailability([panelDate], null)}
+                onToggleSession={handleToggleSessionDay}
+                onAddToGoogleCalendar={handleAddToGoogleCalendar}
+            />
+
+            {isBulkMode && (
+                <Paper
+                    elevation={8}
+                    role="region"
+                    aria-label="Selezione multipla"
+                    sx={{
+                        position: 'fixed',
+                        bottom: 0,
+                        left: 0,
+                        right: 0,
+                        maxWidth: 560,
+                        mx: 'auto',
+                        p: 2,
+                        pb: 'calc(16px + env(safe-area-inset-bottom))',
+                        borderRadius: '28px 28px 0 0',
+                        zIndex: 1000
+                    }}
+                >
+                    <Box display="flex" alignItems="center" justifyContent="space-between" mb={1}>
+                        <Typography fontWeight={500} aria-live="polite">
+                            {selectedDates.length === 0
+                                ? "Tocca i giorni da segnare"
+                                : selectedDates.length === 1 ? "1 giorno selezionato" : `${selectedDates.length} giorni selezionati`}
+                        </Typography>
+                        <Button color="inherit" onClick={exitBulkMode} disabled={isSaving} sx={{ px: 2 }}>Annulla</Button>
+                    </Box>
+                    <StatusButtons
+                        label="Risposta per i giorni selezionati"
+                        onSelect={handleBulkSave}
+                        disabled={isSaving || selectedDates.length === 0}
+                    />
+                </Paper>
+            )}
         </div>
     );
 };

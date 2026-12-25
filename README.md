@@ -7,14 +7,15 @@ Un'applicazione web elegante e intuitiva costruita in React per gestire e organi
 ## ✨ Funzionalità
 
 - **Gestione delle Disponibilità:** I giocatori possono segnare i giorni in cui sono *Disponibili*, *Forse* o *Assenti*.
-- **Inserimento Multiplo:** Modalità "bulk" per selezionare velocemente più giorni con un solo click e aggiornare il proprio stato.
-- **Supporto Visivo Immediato:** Corona da Re/Regina nei giorni in cui ci sono almeno 4 o 5 persone disponibili, per facilitare il colpo d'occhio.
+- **Inserimento Multiplo:** "Seleziona più giorni" per segnare lo stesso stato su più date in una volta.
+- **Supporto Visivo Immediato:** Corona d'oro con almeno 4 persone disponibili, d'argento se si arriva a 4 contando i *Forse*. Su mobile ogni giorno mostra i disponibili sul totale delle risposte.
 - **Gestione "Master":** L'utente Master ha i poteri per confermare il giorno della Sessione in base alle disponibilità. I permessi sono assegnati lato server (vedi *Come si nomina un Master*).
 - **Aggiunta a Google Calendar:** Esportazione veloce al proprio calendario personale con 1-click.
 - **Notifiche Telegram Automatiche:** 
   - Notifica al gruppo quando viene **confermata la sessione**.
   - Notifica automatica non appena viene rilevato per una data il traguardo di **5 giocatori disponibili**.
-- **Dark Mode Support:** Tema Scuro/Chiaro supportato nativamente dall'interfaccia.
+  - Notifica quando qualcuno **si ritira** da un giorno sessione o da un gruppo già al completo.
+- **Dark Mode Support:** Segue il tema del sistema, oppure si sceglie dal menu profilo.
 - **Installazione come Web App (PWA):** Interfaccia Mobile-first compatibile con gesti di "Swipe" sul calendario e predisposta.
 
 ---

@@ -47,6 +47,7 @@ export const subscribeToSessionDays = (onChange, onError) => {
 
 // 🔹 Salva la disponibilità dell'utente su una o più date in un'unica scrittura atomica.
 // Crea l'evento se non esiste, altrimenti lo aggiorna.
+// Restituisce le risposte precedenti dell'utente: Map data -> eventType.
 export const saveAvailability = async (userId, nickname, dates, eventType) => {
     if (!dates || dates.length === 0) {
         throw new Error("Nessuna data selezionata.");
@@ -72,6 +73,8 @@ export const saveAvailability = async (userId, nickname, dates, eventType) => {
         }
     }
     await batch.commit();
+
+    return new Map([...existingByDate].map(([date, d]) => [date, d.data().eventType]));
 };
 
 // 🔹 Cancella un evento (il controllo di proprietà è comunque ribadito da firestore.rules)
