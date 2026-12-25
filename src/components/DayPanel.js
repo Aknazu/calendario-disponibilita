@@ -9,7 +9,7 @@ import StatusButtons from "./StatusButtons";
 
 // Pannello del giorno: chi c'è, la propria risposta e le azioni sulla sessione.
 const DayPanel = ({
-    open, date, day, ownType, isSession, isMaster, isSaving, isProcessingSession,
+    open, date, day, missing, ownType, isSession, isMaster, isSaving, isProcessingSession,
     onClose, onSelect, onRemove, onToggleSession, onAddToGoogleCalendar
 }) => (
     <Drawer
@@ -62,6 +62,11 @@ const DayPanel = ({
                         </Box>
                     )) : (
                         <Typography color="text.secondary">Nessuno ha ancora risposto. Inizia tu.</Typography>
+                    )}
+                    {day && missing.length > 0 && (
+                        <Typography variant="body2" color="text.secondary" mt={1} sx={{ overflowWrap: "anywhere" }}>
+                            {missing.length === 1 ? "Manca la risposta di" : `Mancano ${missing.length} risposte:`} {missing.join(", ")}
+                        </Typography>
                     )}
                 </Box>
 

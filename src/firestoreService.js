@@ -3,6 +3,7 @@ import {
     collection,
     getDocs,
     deleteDoc,
+    deleteField,
     doc,
     query,
     where,
@@ -11,6 +12,7 @@ import {
     writeBatch,
     onSnapshot
 } from "firebase/firestore";
+import { eventDocId } from "./availability";
 
 // Tipi di disponibilità ammessi (devono restare allineati a firestore.rules)
 export const EVENT_TYPES = ["Disponibile", "Forse", "Assente"];
@@ -45,10 +47,27 @@ export const subscribeToSessionDays = (onChange, onError) => {
     );
 };
 
+// 🔹 Ascolta in tempo reale i profili dei giocatori: { id, nickname }
+export const subscribeToPlayers = (onChange, onError) => {
+    return onSnapshot(
+        collection(db, "users"),
+        (snapshot) => onChange(snapshot.docs
+            // I profili delle prime versioni avevano un ID casuale e il campo "userId": sono doppioni
+            .filter(d => d.data().nickname && !d.data().userId)
+            .map(d => ({ id: d.id, nickname: d.data().nickname }))),
+        (error) => {
+            console.error("Errore nell'ascolto dei giocatori:", error);
+            if (onError) onError(error);
+        }
+    );
+};
+
+const ownEventsQuery = (userId, ...filters) =>
+    query(collection(db, "events"), where("userId", "==", userId), ...filters);
+
 // 🔹 Salva la disponibilità dell'utente su una o più date in un'unica scrittura atomica.
-// Crea l'evento se non esiste, altrimenti lo aggiorna.
 // Restituisce le risposte precedenti dell'utente: Map data -> eventType.
-export const saveAvailability = async (userId, nickname, dates, eventType) => {
+export const saveAvailability = async (userId, dates, eventType) => {
     if (!dates || dates.length === 0) {
         throw new Error("Nessuna data selezionata.");
     }
@@ -56,34 +75,33 @@ export const saveAvailability = async (userId, nickname, dates, eventType) => {
         throw new Error("Seleziona un tipo di disponibilità.");
     }
 
-    const eventsRef = collection(db, "events");
     // Una sola query: gli eventi dell'utente corrente (pochi documenti)
-    const snapshot = await getDocs(query(eventsRef, where("userId", "==", userId)));
-
-    const existingByDate = new Map();
-    snapshot.forEach(d => existingByDate.set(d.data().date, d));
-
+    const snapshot = await getDocs(ownEventsQuery(userId));
     const batch = writeBatch(db);
+    const previousTypes = new Map();
+
+    snapshot.forEach(d => {
+        const { date, eventType: previousType } = d.data();
+        const isCurrent = d.id === eventDocId(date, userId);
+        if (isCurrent || !previousTypes.has(date)) previousTypes.set(date, previousType);
+        // I vecchi eventi (ID casuale, nickname incluso) restano leggibili e si convertono
+        // uno alla volta, quando il proprietario cambia risposta
+        if (!isCurrent && dates.includes(date)) batch.delete(d.ref);
+    });
     for (const date of dates) {
-        const existing = existingByDate.get(date);
-        if (existing) {
-            batch.update(existing.ref, { eventType, nickname });
-        } else {
-            batch.set(doc(eventsRef), { userId, date, eventType, nickname });
-        }
+        batch.set(doc(db, "events", eventDocId(date, userId)), { userId, date, eventType });
     }
     await batch.commit();
 
-    return new Map([...existingByDate].map(([date, d]) => [date, d.data().eventType]));
+    return previousTypes;
 };
 
-// 🔹 Cancella un evento (il controllo di proprietà è comunque ribadito da firestore.rules)
-export const deleteEvent = async (eventId, userId) => {
-    const eventDoc = await getDoc(doc(db, "events", eventId));
-    if (!eventDoc.exists() || eventDoc.data().userId !== userId) {
-        throw new Error("Non sei autorizzato a cancellare questo evento.");
-    }
-    await deleteDoc(doc(db, "events", eventId));
+// 🔹 Rimuove la risposta dell'utente per una data (la proprietà è verificata da firestore.rules)
+export const removeAvailability = async (userId, date) => {
+    const snapshot = await getDocs(ownEventsQuery(userId, where("date", "==", date)));
+    const batch = writeBatch(db);
+    snapshot.forEach(d => batch.delete(d.ref));
+    await batch.commit();
 };
 
 // 🔹 Conta quante persone risultano "Disponibile" in una data
@@ -93,24 +111,15 @@ export const countAvailableOnDate = async (date) => {
         where("date", "==", date),
         where("eventType", "==", "Disponibile")
     );
-    const snapshot = await getDocs(q);
-    return {
-        count: snapshot.size,
-        players: snapshot.docs.map(d => d.data().nickname)
-    };
+    // Set: tra i vecchi eventi può esserci un doppione
+    const userIds = [...new Set((await getDocs(q)).docs.map(d => d.data().userId))];
+    return { count: userIds.length, userIds };
 };
 
-// 🔹 Salva l'utente e il suo nickname (ed email) in Firestore
-export const addUserToFirestore = async (userId, nickname, email = null) => {
-    try {
-        const userData = { nickname };
-        if (email) {
-            userData.email = email;
-        }
-        await setDoc(doc(db, "users", userId), userData, { merge: true });
-    } catch (error) {
-        console.error("Errore nel salvataggio dell'utente:", error);
-    }
+// 🔹 Salva il nickname nel profilo. deleteField toglie l'email che le vecchie versioni
+// scrivevano qui, dove era leggibile da tutti gli iscritti.
+export const saveUserProfile = async (userId, nickname) => {
+    await setDoc(doc(db, "users", userId), { nickname, email: deleteField() }, { merge: true });
 };
 
 // 🔹 Recupera il nickname dell'utente
@@ -144,44 +153,10 @@ export const isNicknameTaken = async (nickname, excludeUserId = null) => {
     }
 };
 
-// 🔹 Aggiorna il nickname dell'utente (e tutti i suoi eventi passati/futuri)
-export const updateUserNickname = async (userId, newNickname, email = null) => {
-    try {
-        const batch = writeBatch(db);
-
-        // 1. Aggiorna il profilo utente (set+merge: funziona anche se il documento
-        //    non esiste ancora, es. al primo nickname scelto dopo la registrazione)
-        const userRef = doc(db, "users", userId);
-        const userData = email ? { nickname: newNickname, email } : { nickname: newNickname };
-        batch.set(userRef, userData, { merge: true });
-
-        // 2. Trova tutti gli eventi dell'utente
-        const eventsRef = collection(db, "events");
-        const q = query(eventsRef, where("userId", "==", userId));
-        const querySnapshot = await getDocs(q);
-
-        // 3. Aggiunge l'aggiornamento al batch
-        querySnapshot.forEach((eventDoc) => {
-            batch.update(eventDoc.ref, { nickname: newNickname });
-        });
-
-        // Esegue tutti gli aggiornamenti in un sol colpo
-        await batch.commit();
-    } catch (error) {
-        console.error("Errore nell'aggiornamento del nickname e degli eventi:", error);
-        throw error;
-    }
-};
-
-// 🔹 Aggiungi/Rimuovi Giorno Sessione (scrittura consentita solo ai Master dalle rules)
-export const toggleSessionDay = async (date) => {
-    const sessionDoc = await getDoc(doc(db, "sessionDays", date));
-    if (sessionDoc.exists()) {
-        await deleteDoc(doc(db, "sessionDays", date));
-        return false; // Rimosso
-    }
-    await setDoc(doc(db, "sessionDays", date), { date });
-    return true; // Aggiunto
+// 🔹 Conferma o rimuove un giorno sessione (scrittura consentita solo ai Master dalle rules)
+export const setSessionDay = async (date, isSession) => {
+    const ref = doc(db, "sessionDays", date);
+    await (isSession ? setDoc(ref, { date }) : deleteDoc(ref));
 };
 
 // 🔹 Verifica se l'utente è un Master.

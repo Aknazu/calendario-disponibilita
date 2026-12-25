@@ -9,7 +9,7 @@ import Brightness7Icon from '@mui/icons-material/Brightness7';
 import EditIcon from '@mui/icons-material/Edit';
 import { auth } from "./firebaseConfig";
 import { onAuthStateChanged, signOut } from "firebase/auth";
-import { addUserToFirestore, getUserNickname, updateUserNickname, isNicknameTaken, isUserMaster } from "./firestoreService";
+import { getUserNickname, isNicknameTaken, isUserMaster, saveUserProfile } from "./firestoreService";
 
 
 import { lightTheme, darkTheme } from './theme';
@@ -72,8 +72,8 @@ function App() {
             }
 
             if (savedNickname) {
-                // Tiene allineata l'email nel DB anche per i vecchi account
-                await addUserToFirestore(currentUser.uid, savedNickname, currentUser.email);
+                await saveUserProfile(currentUser.uid, savedNickname)
+                    .catch(error => console.error("saveUserProfile error:", error));
                 setUser({ ...currentUser, nickname: savedNickname });
             } else {
                 setUser({ ...currentUser, nickname: "Anonimo" });
@@ -129,7 +129,7 @@ function App() {
                 return;
             }
 
-            await updateUserNickname(user.uid, trimmedNickname, user.email);
+            await saveUserProfile(user.uid, trimmedNickname);
             setUser((prevUser) => ({ ...prevUser, nickname: trimmedNickname }));
             setNickname(trimmedNickname);
             setShowNicknameDialog(false);
@@ -160,7 +160,7 @@ function App() {
                     <Toolbar sx={{ flexWrap: "wrap", justifyContent: "space-between", py: { xs: 1, sm: 0 } }}>
                         <Box display="flex" alignItems="center" gap={1.5} sx={{ flexGrow: { xs: 0, sm: 1 } }}>
                             <img
-                                src={process.env.PUBLIC_URL + '/logo512.png'}
+                                src={process.env.PUBLIC_URL + '/logo192.png'}
                                 alt="Logo"
                                 style={{ width: 40, height: 40, borderRadius: 10, boxShadow: "0px 1px 4px rgba(0,0,0,0.2)" }}
                             />

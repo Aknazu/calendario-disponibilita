@@ -80,7 +80,7 @@ const Auth = ({ showMessage }) => {
             <Card sx={{ width: "100%", maxWidth: 420, p: { xs: 3, sm: 4 } }}>
                 <Box display="flex" flexDirection="column" alignItems="center" mb={3}>
                     <img
-                        src={process.env.PUBLIC_URL + '/logo512.png'}
+                        src={process.env.PUBLIC_URL + '/logo192.png'}
                         alt="Logo"
                         style={{ width: 56, height: 56, borderRadius: 12, marginBottom: 16 }}
                     />

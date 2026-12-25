@@ -14,7 +14,7 @@ npm run start:emulator       # dev server against local Firestore/Auth emulators
 npm run build                # production build to build/
 npm run deploy                # build + publish to GitHub Pages (gh-pages -d build)
 npm test                     # react-scripts / jest test runner (CRA), covers src/availability.js
-npm run test:rules           # run firestore.rules.test.mjs against a Firestore emulator (29 cases)
+npm run test:rules           # run firestore.rules.test.mjs against a Firestore emulator (36 cases)
 ```
 
 To run the emulators for `start:emulator` first: `npx firebase-tools@13 emulators:start --only firestore,auth` in a separate terminal (requires Java 17+; firebase-tools 15+ needs Java 21).
@@ -29,8 +29,9 @@ Flat structure, no router, no state library — everything is Firebase listeners
 - `src/components/Auth.js` — login/signup screen. On signup, the chosen nickname is stashed in `sessionStorage` under `PENDING_NICKNAME_KEY` (see constants.js) rather than written directly to Firestore; `App.js`'s `onAuthStateChanged` handler is what actually persists it, avoiding a write race between two places touching the same user document.
 - `src/components/Calendar.js` — FullCalendar wrapper and all calendar state: realtime subscriptions, bulk multi-day selection, swipe navigation (react-swipeable), Master session toggling, saving answers and firing Telegram notifications. Every tap (empty cell or any player's name) goes through `handleDayTap`. Below 600px each day shows one summary event (count + dots) instead of one chip per player, and only the month view is offered.
 - `src/components/DayPanel.js` — bottom sheet for one day: who answered what, the user's own answer (one tap saves), Google Calendar link, Master options. `src/components/StatusButtons.js` holds the three answer buttons shared with the bulk bar.
-- `src/availability.js` — pure logic, no React or Firebase: day grouping, crown rules (4+ "Disponibile" = gold crown, 4+ "Disponibile"+"Forse" = silver crown, absences never remove a crown), notification rules, date formatting. Tested in `availability.test.js`; change thresholds here.
-- `src/firestoreService.js` — all Firestore reads/writes. Real-time data (`events`, `sessionDays`) uses `onSnapshot` subscriptions, not polling. `saveAvailability` batches multi-date writes into one atomic commit. `updateUserNickname` also rewrites the nickname on every past event owned by that user in the same batch.
+- `src/components/SessionOverview.js` — next confirmed session (everyone) and best upcoming dates (Master only), fed by a second events subscription from today onwards.
+- `src/availability.js` — pure logic, no React or Firebase: day grouping, best dates, next session, missing answers, crown rules (4+ "Disponibile" = gold crown, 4+ "Disponibile"+"Forse" = silver crown, absences never remove a crown), notification rules, date formatting. Tested in `availability.test.js`; change thresholds here.
+- `src/firestoreService.js` — all Firestore reads/writes. Real-time data (`events`, `sessionDays`, `users`) uses `onSnapshot` subscriptions, not polling. `saveAvailability` batches multi-date writes into one atomic commit. Events in the old format (random ID, embedded nickname) stay readable and are replaced one at a time when their owner changes that answer; there is no bulk migration.
 - `src/telegramService.js` — posts to a single Make.com webhook URL (`REACT_APP_MAKE_WEBHOOK_URL`) with a `type` field (`session_confirmed`, `five_players`, `status_change`) that the Make.com scenario branches on. The app never talks to the Telegram Bot API directly, so no bot token is ever in the frontend bundle.
 - `src/firebaseConfig.js` — Firebase app init; switches Firestore/Auth to local emulators when `REACT_APP_USE_EMULATOR=true`.
 - `src/constants.js`, `src/theme.js` — shared constants (nickname length, sessionStorage key) and MUI light/dark theme definitions.
@@ -38,8 +39,8 @@ Flat structure, no router, no state library — everything is Firebase listeners
 
 ### Data model (Firestore collections)
 
-- `users/{uid}`: `{ nickname, email? }` — one per authenticated user, self-writable only.
-- `events/{eventId}`: `{ userId, date, eventType, nickname }` — one per user per date; `eventType` is one of `EVENT_TYPES` in `firestoreService.js` (`Disponibile`/`Forse`/`Assente`), which must stay aligned with `isValidEventType` in `firestore.rules`. `userId`/`date` are immutable after creation (enforced by rules) so an event can't be reassigned to another day/owner.
+- `users/{uid}`: `{ nickname }` — one per authenticated user, self-writable only. Rules reject an `email` field: profiles are readable by anyone who signs up, and the email already lives in Firebase Auth.
+- `events/{date_uid}`: `{ userId, date, eventType }` — the document ID enforces one answer per user per date and makes both immutable. `eventType` is one of `EVENT_TYPES` in `firestoreService.js` (`Disponibile`/`Forse`/`Assente`), which must stay aligned with `isValidEventType` in `firestore.rules`. No nickname here: the UI resolves names from `users`, so nobody can sign as someone else.
 - `sessionDays/{date}`: doc ID is the `YYYY-MM-DD` date string; existence = that day is confirmed as a session. Writable only by Masters.
 - `masters/{uid}`: existence of a doc with a given UID grants Master rights to that user. Write-only from the Firebase console (rules deny all client writes).
 - `settings/*`: legacy (old plaintext Master password), now fully locked down — kept only so rules explicitly deny it.
@@ -53,4 +54,4 @@ Rules live in `notificationFor` (`availability.js`), sending in `Calendar.js`, a
 
 ## Environment
 
-`.env` needs `REACT_APP_API_KEY`, `REACT_APP_AUTH_DOMAIN`, `REACT_APP_PROJECT_ID`, `REACT_APP_STORAGE_BUCKET`, `REACT_APP_MESSAGING_SENDER_ID`, `REACT_APP_APP_ID`, `REACT_APP_MAKE_WEBHOOK_URL`. None of these are secret (see rules note above); Firestore rules are the real access control, and changes to `firestore.rules` must be deployed separately (`npx firebase-tools deploy --only firestore:rules`) — they are not part of `npm run build`/`deploy`.
+`.env` needs `REACT_APP_API_KEY`, `REACT_APP_AUTH_DOMAIN`, `REACT_APP_PROJECT_ID`, `REACT_APP_STORAGE_BUCKET`, `REACT_APP_MESSAGING_SENDER_ID`, `REACT_APP_APP_ID`, `REACT_APP_MAKE_WEBHOOK_URL`. None of these are secret (see rules note above); Firestore rules are the real access control, and changes to `firestore.rules` must be deployed separately (`npx firebase-tools deploy --only firestore:rules`) — they are not part of `npm run build`/`deploy`. When both change, deploy the site first: the previous client cannot write under the new rules.

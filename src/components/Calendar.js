@@ -4,30 +4,37 @@ import dayGridPlugin from "@fullcalendar/daygrid";
 import interactionPlugin from "@fullcalendar/interaction";
 import {
     subscribeToEvents,
+    subscribeToPlayers,
     subscribeToSessionDays,
     saveAvailability,
-    deleteEvent,
+    removeAvailability,
     countAvailableOnDate,
-    toggleSessionDay,
+    setSessionDay,
     EVENT_TYPES
 } from "../firestoreService";
 import { sendTelegramGroupMessage, sendTelegramFivePlayersMessage, sendTelegramStatusChangeMessage } from "../telegramService";
 import {
     FULL_PARTY_SIZE,
+    bestDates,
     buildGoogleCalendarUrl,
     dayIndicator,
+    formatDayTitle,
     formatItalianDate,
     groupByDay,
+    mergeEvents,
+    missingPlayers,
+    nextSession,
     normalizeType,
     notificationFor,
     toDateStr
 } from "../availability";
 import { STATUS_COLORS } from "../constants";
-import { Box, Button, Paper, Typography, useMediaQuery } from "@mui/material";
+import { Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Paper, Typography, useMediaQuery } from "@mui/material";
 import LibraryAddCheckIcon from '@mui/icons-material/LibraryAddCheck';
 import itLocale from '@fullcalendar/core/locales/it';
 import { useSwipeable } from 'react-swipeable';
 import DayPanel from "./DayPanel";
+import { BestDates, NextSession } from "./SessionOverview";
 import StatusButtons from "./StatusButtons";
 
 const DESKTOP_TOOLBAR = { left: 'prev,next', center: 'title', right: 'today,dayGridMonth,dayGridWeek,dayGridDay' };
@@ -50,7 +57,11 @@ const renderDaySummary = ({ event }) => {
 };
 
 const Calendar = ({ user, showMessage, isMaster }) => {
-    const [events, setEvents] = useState([]);
+    const [today] = useState(() => toDateStr(new Date()));
+    const [visibleEvents, setVisibleEvents] = useState([]);
+    // Da oggi in poi, qualunque mese si stia guardando: servono a prossima sessione e migliori date
+    const [upcomingEvents, setUpcomingEvents] = useState([]);
+    const [players, setPlayers] = useState([]);
     const [sessionDays, setSessionDays] = useState([]);
     const [visibleRange, setVisibleRange] = useState(null);
     // La data resta valorizzata anche a pannello chiuso: serve durante l'animazione di chiusura
@@ -58,6 +69,9 @@ const Calendar = ({ user, showMessage, isMaster }) => {
     const [isPanelOpen, setIsPanelOpen] = useState(false);
     const [isBulkMode, setIsBulkMode] = useState(false);
     const [selectedDates, setSelectedDates] = useState([]);
+    const [isConfirmingSession, setIsConfirmingSession] = useState(false);
+    // Fissata all'apertura della conferma: il testo non deve cambiare mentre si chiude
+    const [isRemovingSession, setIsRemovingSession] = useState(false);
     const [isProcessingSession, setIsProcessingSession] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
     const calendarRef = React.useRef(null);
@@ -65,7 +79,17 @@ const Calendar = ({ user, showMessage, isMaster }) => {
     const [isAnimating, setIsAnimating] = useState(false);
     const isMobile = useMediaQuery(theme => theme.breakpoints.down('sm'), { noSsr: true });
 
+    // I nomi vengono dai profili. Quello salvato nei vecchi eventi vale solo se il profilo non c'è.
+    const nicknames = useMemo(() => new Map(players.map(p => [p.id, p.nickname])), [players]);
+    const events = useMemo(() => mergeEvents(visibleEvents, upcomingEvents).map(event => ({
+        ...event,
+        nickname: nicknames.get(event.userId) || event.nickname || "Sconosciuto"
+    })), [visibleEvents, upcomingEvents, nicknames]);
+    const ownNickname = nicknames.get(user.uid) || user.nickname;
+
     const days = useMemo(() => groupByDay(events), [events]);
+    const nextSessionDate = nextSession(sessionDays, today);
+    const suggestedDates = isMaster ? bestDates(days, sessionDays, today) : [];
 
     const calendarEvents = useMemo(() => {
         if (isMobile) {
@@ -116,12 +140,30 @@ const Calendar = ({ user, showMessage, isMaster }) => {
         const unsubscribe = subscribeToEvents(
             visibleRange.start,
             visibleRange.end,
-            setEvents,
+            setVisibleEvents,
             () => showMessage("Impossibile caricare le disponibilità.", "error")
         );
 
         return () => unsubscribe();
     }, [user, visibleRange, showMessage]);
+
+    useEffect(() => {
+        if (!user) return;
+        const unsubscribeEvents = subscribeToEvents(
+            today,
+            "9999-12-31",
+            setUpcomingEvents,
+            () => showMessage("Impossibile caricare le prossime date.", "error")
+        );
+        const unsubscribePlayers = subscribeToPlayers(
+            setPlayers,
+            () => showMessage("Impossibile caricare i giocatori.", "error")
+        );
+        return () => {
+            unsubscribeEvents();
+            unsubscribePlayers();
+        };
+    }, [user, today, showMessage]);
 
     useEffect(() => {
         if (!user) return;
@@ -139,7 +181,12 @@ const Calendar = ({ user, showMessage, isMaster }) => {
         setSelectedDates([]);
     };
 
-    // Unico punto d'ingresso per i tap: sulla cella vuota o su un nome, proprio o altrui
+    const openDay = (dateStr) => {
+        setPanelDate(dateStr);
+        setIsPanelOpen(true);
+    };
+
+    // Unico punto d'ingresso per i tap sul calendario: sulla cella vuota o su un nome, proprio o altrui
     const handleDayTap = (dateStr) => {
         if (isBulkMode) {
             setSelectedDates(prev => prev.includes(dateStr)
@@ -147,8 +194,7 @@ const Calendar = ({ user, showMessage, isMaster }) => {
                 : [...prev, dateStr]);
             return;
         }
-        setPanelDate(dateStr);
-        setIsPanelOpen(true);
+        openDay(dateStr);
     };
 
     const dayCellClassNames = (arg) => {
@@ -167,18 +213,19 @@ const Calendar = ({ user, showMessage, isMaster }) => {
         return classes;
     };
 
-    const handleToggleSessionDay = async () => {
+    const handleSessionConfirmed = async () => {
         const dateStr = panelDate;
+        setIsConfirmingSession(false);
         setIsProcessingSession(true);
         try {
-            const isAdded = await toggleSessionDay(dateStr);
-            if (isAdded) {
+            await setSessionDay(dateStr, !isRemovingSession);
+            if (!isRemovingSession) {
                 showMessage("Giorno sessione impostato! Invio notifica...", "info");
 
                 const day = days[dateStr];
                 const telegramSent = await sendTelegramGroupMessage(
                     formatItalianDate(dateStr),
-                    user.nickname,
+                    ownNickname,
                     day ? [...day.Disponibile, ...day.Forse] : [],
                     buildGoogleCalendarUrl(dateStr)
                 );
@@ -192,7 +239,7 @@ const Calendar = ({ user, showMessage, isMaster }) => {
                 showMessage("Giorno sessione rimosso.", "info");
             }
         } catch (error) {
-            console.error("handleToggleSessionDay error:", error);
+            console.error("handleSessionConfirmed error:", error);
             showMessage("Errore nell'impostare il giorno sessione.", "error");
         } finally {
             setIsProcessingSession(false);
@@ -205,16 +252,19 @@ const Calendar = ({ user, showMessage, isMaster }) => {
         const formattedDate = formatItalianDate(dateStr);
 
         if (newType === "Disponibile") {
-            const { count, players } = await countAvailableOnDate(dateStr);
+            const { count, userIds } = await countAvailableOnDate(dateStr);
             if (notificationFor({ ...change, after: count }) === "five_players") {
-                const sent = await sendTelegramFivePlayersMessage(formattedDate, players);
+                const sent = await sendTelegramFivePlayersMessage(
+                    formattedDate,
+                    userIds.map(id => nicknames.get(id) || "Sconosciuto")
+                );
                 showMessage(
                     `Raggiunti ${FULL_PARTY_SIZE} giocatori per ${formattedDate}.${sent ? " Notifica Telegram inviata!" : ""}`,
                     "success"
                 );
             }
         } else if (notificationFor(change) === "status_change") {
-            await sendTelegramStatusChangeMessage(formattedDate, user.nickname, newType || "Cancellata");
+            await sendTelegramStatusChangeMessage(formattedDate, ownNickname, newType || "Cancellata");
         }
     };
 
@@ -228,9 +278,9 @@ const Calendar = ({ user, showMessage, isMaster }) => {
             // possono stare fuori dal mese visibile
             before = await Promise.all(dates.map(countAvailableOnDate));
             if (newType) {
-                previousTypes = await saveAvailability(user.uid, user.nickname, dates, newType);
+                previousTypes = await saveAvailability(user.uid, dates, newType);
             } else {
-                await deleteEvent(ownEvent.id, user.uid);
+                await removeAvailability(user.uid, ownEvent.date);
                 previousTypes = new Map([[ownEvent.date, ownEvent.eventType]]);
             }
         } catch (error) {
@@ -264,8 +314,8 @@ const Calendar = ({ user, showMessage, isMaster }) => {
         showMessage(`${type}: ${count === 1 ? "1 giorno salvato" : `${count} giorni salvati`}.`, "success");
     };
 
-    const handleAddToGoogleCalendar = () => {
-        window.open(buildGoogleCalendarUrl(panelDate), '_blank', 'noopener,noreferrer');
+    const handleAddToGoogleCalendar = (dateStr) => {
+        window.open(buildGoogleCalendarUrl(dateStr), '_blank', 'noopener,noreferrer');
     };
 
     const handlers = useSwipeable({
@@ -321,6 +371,20 @@ const Calendar = ({ user, showMessage, isMaster }) => {
         <div {...handlers} onTouchCancel={handleTouchCancel} style={{ overflow: "hidden" }}>
             {/* Su mobile legenda e selezione multipla stanno sotto il calendario */}
             <Box display="flex" flexDirection="column" sx={{ pb: isBulkMode ? 20 : 2 }}>
+                {nextSessionDate && (
+                    <NextSession
+                        date={nextSessionDate}
+                        day={days[nextSessionDate]}
+                        onOpen={openDay}
+                        onAddToGoogleCalendar={handleAddToGoogleCalendar}
+                        disabled={isBulkMode}
+                    />
+                )}
+                {suggestedDates.length > 0 && (
+                    <Box sx={{ order: { xs: 1, sm: 0 }, mt: { xs: 2, sm: 0 }, mb: { sm: 1 } }}>
+                        <BestDates dates={suggestedDates} days={days} onOpen={openDay} disabled={isBulkMode} />
+                    </Box>
+                )}
                 <Box
                     display="flex"
                     flexWrap="wrap"
@@ -385,6 +449,7 @@ const Calendar = ({ user, showMessage, isMaster }) => {
                 open={isPanelOpen}
                 date={panelDate}
                 day={days[panelDate]}
+                missing={panelDate >= today ? missingPlayers(players, events, panelDate) : []}
                 ownType={ownEvent ? normalizeType(ownEvent.eventType) : null}
                 isSession={sessionDays.includes(panelDate)}
                 isMaster={isMaster}
@@ -393,9 +458,33 @@ const Calendar = ({ user, showMessage, isMaster }) => {
                 onClose={() => setIsPanelOpen(false)}
                 onSelect={handleSelectStatus}
                 onRemove={() => changeAvailability([panelDate], null)}
-                onToggleSession={handleToggleSessionDay}
-                onAddToGoogleCalendar={handleAddToGoogleCalendar}
+                onToggleSession={() => {
+                    setIsRemovingSession(sessionDays.includes(panelDate));
+                    setIsConfirmingSession(true);
+                }}
+                onAddToGoogleCalendar={() => handleAddToGoogleCalendar(panelDate)}
             />
+
+            {panelDate && (
+                <Dialog open={isConfirmingSession} onClose={() => setIsConfirmingSession(false)} aria-labelledby="confirm-session-title">
+                    <DialogTitle id="confirm-session-title" sx={{ fontWeight: 500 }}>
+                        {isRemovingSession ? "Rimuovere la sessione?" : "Confermare la sessione?"}
+                    </DialogTitle>
+                    <DialogContent>
+                        <Typography color="text.secondary">
+                            {formatDayTitle(panelDate)}. {isRemovingSession
+                                ? "Il gruppo non riceve nessun avviso: ricordati di scriverlo tu."
+                                : "Il gruppo riceverà subito un messaggio su Telegram."}
+                        </Typography>
+                    </DialogContent>
+                    <DialogActions>
+                        <Button color="inherit" onClick={() => setIsConfirmingSession(false)}>Annulla</Button>
+                        <Button variant="contained" color="warning" onClick={handleSessionConfirmed}>
+                            {isRemovingSession ? "Rimuovi" : "Conferma e avvisa"}
+                        </Button>
+                    </DialogActions>
+                </Dialog>
+            )}
 
             {isBulkMode && (
                 <Paper
