@@ -229,6 +229,12 @@ body.dark-mode .fc-theme-standard .fc-scrollgrid .fc-col-header-cell {
     padding: 3px 2px;
     font-size: 0.75rem;
   }
+
+  .day-summary-content .own-answer {
+    width: 13px;
+    height: 13px;
+    font-size: 10px;
+  }
 }
 
 /* Risposte: pieno = Disponibile, anello = Forse, barra = Assente.
@@ -301,28 +307,33 @@ body.dark-mode .fc-theme-standard .fc-scrollgrid .fc-col-header-cell {
 .day-summary-count {
   box-sizing: border-box;
   min-width: 30px;
-  padding: 3px 4px;
-  border: 1.5px solid transparent;
-  border-radius: 10px;
+  padding: 4px;
   font-size: 0.8rem;
   font-weight: 700;
   line-height: 1;
   text-align: center;
 }
 
-/* La propria risposta, con le stesse forme dei pallini */
-.own-Disponibile {
-  background-color: #1e7e34;
-  color: #ffffff;
+/* La propria risposta: nell'angolo in alto a destra della cella, accanto al numero del giorno */
+.own-answer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  font-size: 12px;
 }
 
-.own-Forse {
-  border-color: var(--status-maybe);
+.day-summary-content .own-answer {
+  position: absolute;
+  right: 1px;
+  bottom: calc(100% + 13px);
 }
 
-.own-Assente {
-  border-radius: 0;
-  border-bottom: 3px solid var(--status-absent);
+.legend .own-answer {
+  margin-right: 6px;
 }
 
 .day-summary-dots {

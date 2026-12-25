@@ -8,7 +8,7 @@ Un'applicazione web elegante e intuitiva costruita in React per gestire e organi
 
 - **Gestione delle Disponibilità:** I giocatori possono segnare i giorni in cui sono *Disponibili*, *Forse* o *Assenti*.
 - **Inserimento Multiplo:** "Seleziona più giorni" per segnare lo stesso stato su più date in una volta.
-- **Supporto Visivo Immediato:** Corona d'oro con almeno 4 persone disponibili, d'argento se si arriva a 4 contando i *Forse*. Su mobile ogni giorno mostra i disponibili sul totale dei giocatori, e la forma del numero dice la tua risposta: pieno = *Disponibile*, contornato = *Forse*, sottolineato = *Assente*.
+- **Supporto Visivo Immediato:** Corona d'oro con almeno 4 persone disponibili, d'argento se si arriva a 4 contando i *Forse*. Su mobile ogni giorno mostra i disponibili sul totale dei giocatori, e il simbolo nell'angolo dice la tua risposta: ✓ = *Disponibile*, ? = *Forse*, ✕ = *Assente*. Nessun simbolo: non hai ancora risposto.
 - **Gestione "Master":** L'utente Master ha i poteri per confermare il giorno della Sessione in base alle disponibilità. Prima di confermare vede le date migliori, e ogni conferma chiede un secondo tap. I permessi sono assegnati lato server (vedi *Come si nomina un Master*).
 - **Giocatori Approvati:** Chi si registra entra solo dopo l'approvazione del Master (*Gestisci i giocatori*).
 - **Orario e Note della Sessione:** Il Master sceglie inizio, fine e note, e può modificarli o annullare la sessione.
