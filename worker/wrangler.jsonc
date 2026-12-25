@@ -1,0 +1,11 @@
+{
+  "name": "calendario-notifiche",
+  "main": "index.js",
+  "compatibility_date": "2026-12-01",
+  "vars": {
+    // Lo stesso valore di REACT_APP_PROJECT_ID nel file .env
+    "FIREBASE_PROJECT_ID": "calendario-7b878",
+    "ALLOWED_ORIGIN": "https://aknazu.github.io"
+  }
+  // MAKE_WEBHOOK_URL è un segreto: npx wrangler secret put MAKE_WEBHOOK_URL
+}

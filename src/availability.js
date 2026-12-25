@@ -7,10 +7,9 @@ export const FULL_PARTY_SIZE = 5;
 // Persone necessarie per la corona
 const CROWN_SIZE = 4;
 
-// Orario di default della sessione (usato sia per il link nel messaggio Telegram
-// sia per il pulsante "Aggiungi a Google Calendar")
-const SESSION_START_TIME = "210000";
-const SESSION_END_TIME = "233000";
+// Orario proposto quando si conferma una sessione, e usato per quelle salvate senza orario
+export const DEFAULT_START_TIME = "21:00";
+export const DEFAULT_END_TIME = "23:30";
 // Niente "&" nel titolo: su mobile il link passa per una decodifica in più e "&"
 // diventa un separatore di parametri, troncando il titolo a "Sessione D".
 const SESSION_TITLE = "Sessione DnD";
@@ -53,10 +52,43 @@ export const formatDayTitle = (dateStr, today = new Date()) => {
     return text.charAt(0).toUpperCase() + text.slice(1);
 };
 
-export const buildGoogleCalendarUrl = (dateStr) => {
-    const compact = dateStr.replace(/-/g, '');
-    const dates = `${compact}T${SESSION_START_TIME}/${compact}T${SESSION_END_TIME}`;
-    return `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(SESSION_TITLE)}&dates=${dates}`;
+// Inizio e fine nel formato compatto dei calendari, "20261230T210000", in ora locale.
+// Una fine non successiva all'inizio cade il giorno dopo (es. 21:00 - 00:30).
+const sessionTimes = ({ date, startTime = DEFAULT_START_TIME, endTime = DEFAULT_END_TIME }) => {
+    const endDate = parseDateStr(date);
+    if (endTime <= startTime) endDate.setDate(endDate.getDate() + 1);
+    const compact = (dateStr, time) => `${dateStr}T${time}00`.replace(/[-:]/g, '');
+    return { start: compact(date, startTime), end: compact(toDateStr(endDate), endTime) };
+};
+
+export const formatSessionTime = ({ startTime = DEFAULT_START_TIME, endTime = DEFAULT_END_TIME }) =>
+    `${startTime} - ${endTime}`;
+
+export const buildGoogleCalendarUrl = (session) => {
+    const { start, end } = sessionTimes(session);
+    const details = session.note ? `&details=${encodeURIComponent(session.note)}` : "";
+    return `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(SESSION_TITLE)}&dates=${start}/${end}${details}`;
+};
+
+// File .ics per i calendari diversi da Google (iPhone, Outlook...)
+export const buildIcs = (session, now = new Date()) => {
+    const { start, end } = sessionTimes(session);
+    const escape = (text) => text.replace(/[\\;,]/g, "\\$&").replace(/\r?\n/g, "\\n");
+    return [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//Calendario Disponibilita//IT",
+        "BEGIN:VEVENT",
+        `UID:${session.date}@calendario-disponibilita`,
+        `DTSTAMP:${now.toISOString().replace(/[-:]|\.\d+/g, "")}`,
+        `DTSTART:${start}`,
+        `DTEND:${end}`,
+        `SUMMARY:${SESSION_TITLE}`,
+        ...(session.note ? [`DESCRIPTION:${escape(session.note)}`] : []),
+        "END:VEVENT",
+        "END:VCALENDAR",
+        ""
+    ].join("\r\n");
 };
 
 // ID del documento evento: uno per persona al giorno (imposto da firestore.rules)
@@ -97,8 +129,7 @@ const COMMITMENT = { Disponibile: 2, Forse: 1 };
 const commitment = (eventType) => COMMITMENT[normalizeType(eventType)] || 0;
 
 // Decide quale notifica Telegram inviare quando un giocatore cambia risposta.
-// `before` e `after` sono i "Disponibile" di TUTTO il gruppo su quella data, letti da
-// Firestore: gli eventi in memoria coprono solo il mese visibile.
+// `before` e `after` sono i "Disponibile" di TUTTO il gruppo su quella data.
 // `newType` è null quando la risposta viene rimossa.
 export const notificationFor = ({ previousType, newType, before, after, isSession }) => {
     if (newType === "Disponibile") {

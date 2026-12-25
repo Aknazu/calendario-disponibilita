@@ -15,15 +15,23 @@ service cloud.firestore {
              exists(/databases/$(database)/documents/masters/$(request.auth.uid));
     }
 
+    // Iscriversi non basta per entrare: serve l'approvazione del Master, cioè un
+    // documento con il proprio uid nella collection "members".
+    function isMember() {
+      return isSignedIn() &&
+             (exists(/databases/$(database)/documents/members/$(request.auth.uid)) || isMaster());
+    }
+
     function isValidEventType(value) {
       return value in ['Disponibile', 'Forse', 'Assente'];
     }
 
-    // Profili utente: tutti i loggati leggono (servono i nickname),
-    // ognuno scrive solo il proprio documento. Niente email qui dentro:
-    // sarebbe visibile a chiunque si registri. Sta già in Firebase Auth.
+    // Profili utente: i membri leggono tutti i nickname, chi aspetta l'approvazione
+    // solo il proprio. Ognuno scrive solo il proprio documento. Niente email qui
+    // dentro: la vedrebbe tutto il gruppo. Sta già in Firebase Auth.
     match /users/{userId} {
-      allow read: if isSignedIn();
+      allow get: if isSignedIn() && request.auth.uid == userId;
+      allow read: if isMember();
       allow create, update: if isSignedIn()
                             && request.auth.uid == userId
                             && !('email' in request.resource.data)
@@ -33,13 +41,13 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Disponibilità: tutti i loggati leggono, ognuno modifica solo le proprie.
+    // Disponibilità: tutti i membri leggono, ognuno modifica solo le proprie.
     // L'ID "data_uid" garantisce una sola risposta per persona al giorno e rende
     // immutabili data e proprietario. Il nickname non è ammesso: si legge dal
     // profilo, così nessuno può firmarsi con il nome di un altro.
     match /events/{eventId} {
-      allow read: if isSignedIn();
-      allow create, update: if isSignedIn()
+      allow read: if isMember();
+      allow create, update: if isMember()
                             && request.resource.data.keys().hasOnly(['userId', 'date', 'eventType'])
                             && request.resource.data.userId == request.auth.uid
                             && request.resource.data.date is string
@@ -49,9 +57,17 @@ service cloud.firestore {
       allow delete: if isSignedIn() && resource.data.userId == request.auth.uid;
     }
 
-    // Giorni sessione: tutti leggono, solo il Master scrive.
+    // Giorni sessione: i membri leggono, solo il Master scrive.
     match /sessionDays/{date} {
-      allow read: if isSignedIn();
+      allow read: if isMember();
+      allow write: if isMaster();
+    }
+
+    // Giocatori approvati: ognuno controlla il proprio stato, i membri vedono
+    // l'elenco, solo il Master approva o rimuove.
+    match /members/{userId} {
+      allow get: if isSignedIn() && request.auth.uid == userId;
+      allow read: if isMember();
       allow write: if isMaster();
     }
 

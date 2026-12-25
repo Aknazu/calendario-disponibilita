@@ -1,110 +1,34 @@
-export const sendTelegramGroupMessage = async (formattedDate, masterNickname, availablePlayers, calendarUrl = null) => {
-    // Ora usiamo Make.com (Webhook sicuro) per non esporre il Token di Telegram
-    const webhookUrl = process.env.REACT_APP_MAKE_WEBHOOK_URL;
+import { auth } from "./firebaseConfig";
 
-    if (!webhookUrl || webhookUrl === "YOUR_MAKE_WEBHOOK_URL") {
-        console.warn("Webhook Make.com non configurato. Salto notifica.");
+// Con REACT_APP_NOTIFY_URL le notifiche passano dal Worker (cartella worker/), che controlla
+// chi le manda e tiene nascosto l'indirizzo di Make. Senza, si usa Make direttamente come prima:
+// quell'indirizzo però è pubblico e chiunque può scrivere al gruppo.
+const { REACT_APP_NOTIFY_URL: NOTIFY_URL, REACT_APP_MAKE_WEBHOOK_URL: MAKE_URL } = import.meta.env;
+
+export const APP_URL = window.location.origin + import.meta.env.BASE_URL;
+
+// Invia una notifica al gruppo. Restituisce true se è stata presa in carico.
+// `type` decide il ramo dello scenario Make (vedi README).
+export const sendTelegram = async (type, data) => {
+    const url = NOTIFY_URL || MAKE_URL;
+    if (!url) {
+        console.warn("Notifiche non configurate. Salto l'invio:", type);
         return false;
     }
 
     try {
-        const response = await fetch(webhookUrl, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json'
-            },
-            // Mandiamo a Make solo i dati che ci servono!
-            // Nessuna chiave segreta o password parte dal browser dell'utente
-            body: JSON.stringify({
-                type: "session_confirmed",
-                date: formattedDate,
-                master: masterNickname,
-                players: availablePlayers.join(", ") || "Nessuno (Attenzione!)",
-                calendar_url: calendarUrl || "",
-                origin: window.location.origin
-            })
+        const headers = { "Content-Type": "application/json" };
+        if (NOTIFY_URL) headers.Authorization = `Bearer ${await auth.currentUser.getIdToken()}`;
+        const response = await fetch(url, {
+            method: "POST",
+            headers,
+            body: JSON.stringify({ type, ...data, origin: window.location.origin, app_url: APP_URL }),
+            keepalive: true // l'invio finisce anche se l'app viene chiusa subito dopo il tap
         });
-
-        if (!response.ok) {
-            console.error("Errore risposta dal Webhook Make:", await response.text());
-            return false;
-        }
-
-        console.log("Notifica inviata con successo al Webhook");
-        return true;
+        if (!response.ok) console.error("Notifica rifiutata:", response.status, await response.text());
+        return response.ok;
     } catch (error) {
-        console.error("Errore di rete verso Webhook Make:", error);
-        return false;
-    }
-};
-
-export const sendTelegramFivePlayersMessage = async (formattedDate, players) => {
-    const webhookUrl = process.env.REACT_APP_MAKE_WEBHOOK_URL;
-
-    if (!webhookUrl || webhookUrl === "YOUR_MAKE_WEBHOOK_URL") {
-        console.warn("Webhook Make.com non configurato. Salto notifica dei 5 giocatori.");
-        return false;
-    }
-
-    try {
-        const response = await fetch(webhookUrl, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify({
-                type: "five_players",
-                date: formattedDate,
-                players: players.join(", ") || "Nessuno (Attenzione!)",
-                origin: window.location.origin
-            })
-        });
-
-        if (!response.ok) {
-            console.error("Errore risposta dal Webhook Make per 5 giocatori:", await response.text());
-            return false;
-        }
-
-        console.log("Notifica '5 giocatori' inviata con successo al Webhook");
-        return true;
-    } catch (error) {
-        console.error("Errore di rete verso Webhook Make:", error);
-        return false;
-    }
-};
-
-export const sendTelegramStatusChangeMessage = async (formattedDate, playerNickname, newStatus) => {
-    const webhookUrl = process.env.REACT_APP_MAKE_WEBHOOK_URL;
-
-    if (!webhookUrl || webhookUrl === "YOUR_MAKE_WEBHOOK_URL") {
-        console.warn("Webhook Make.com non configurato. Salto notifica di cambio status.");
-        return false;
-    }
-
-    try {
-        const response = await fetch(webhookUrl, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify({
-                type: "status_change",
-                date: formattedDate,
-                player: playerNickname,
-                newStatus: newStatus,
-                origin: window.location.origin
-            })
-        });
-
-        if (!response.ok) {
-            console.error("Errore risposta dal Webhook Make per cambio status:", await response.text());
-            return false;
-        }
-
-        console.log("Notifica 'Cambio Status' inviata con successo al Webhook");
-        return true;
-    } catch (error) {
-        console.error("Errore di rete verso Webhook Make (cambio status):", error);
+        console.error("Errore di rete nell'invio della notifica:", error);
         return false;
     }
 };
