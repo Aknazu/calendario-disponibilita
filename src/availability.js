@@ -28,6 +28,10 @@ const parseDateStr = (dateStr) => {
     return new Date(year, month - 1, day);
 };
 
+// Giorni di calendario da oggi (l'arrotondamento assorbe il cambio dell'ora legale)
+export const daysFromToday = (dateStr, today = new Date()) =>
+    Math.round((parseDateStr(dateStr) - parseDateStr(toDateStr(today))) / 86400000);
+
 // Formato usato nei messaggi Telegram: "mercoledì 30/12/2026"
 export const formatItalianDate = (dateStr) =>
     new Intl.DateTimeFormat('it-IT', {
@@ -53,6 +57,20 @@ export const buildGoogleCalendarUrl = (dateStr) => {
     const compact = dateStr.replace(/-/g, '');
     const dates = `${compact}T${SESSION_START_TIME}/${compact}T${SESSION_END_TIME}`;
     return `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(SESSION_TITLE)}&dates=${dates}`;
+};
+
+// ID del documento evento: uno per persona al giorno (imposto da firestore.rules)
+export const eventDocId = (date, userId) => `${date}_${userId}`;
+
+// Unisce più elenchi di eventi tenendo una sola risposta per persona al giorno.
+// Tra un vecchio evento con ID casuale e quello nuovo vince il nuovo.
+export const mergeEvents = (...lists) => {
+    const merged = new Map();
+    for (const event of lists.flat()) {
+        const key = eventDocId(event.date, event.userId);
+        if (!merged.has(key) || event.id === key) merged.set(key, event);
+    }
+    return [...merged.values()];
 };
 
 // Raggruppa gli eventi per data: { "2026-12-30": { Disponibile: ["Simo"], Forse: [], Assente: [] } }
@@ -92,3 +110,28 @@ export const notificationFor = ({ previousType, newType, before, after, isSessio
     const wasInFullParty = previousType === "Disponibile" && before >= FULL_PARTY_SIZE;
     return steppedBack && (isSession || wasInFullParty) ? "status_change" : null;
 };
+
+// Nickname di chi non ha ancora risposto per una data
+export const missingPlayers = (players, events, date) => {
+    const answered = new Set(events.filter(e => e.date === date).map(e => e.userId));
+    return players
+        .filter(player => !answered.has(player.id))
+        .map(player => player.nickname)
+        .sort((a, b) => a.localeCompare(b, 'it'));
+};
+
+// Prima sessione confermata da oggi in poi (le date "YYYY-MM-DD" si ordinano come testo)
+export const nextSession = (sessionDays, today) =>
+    sessionDays.filter(date => date >= today).sort()[0] || null;
+
+// Le date future più promettenti: prima chi ha più disponibili, poi più forse, poi meno assenti,
+// a parità la più vicina. Esclude i giorni già confermati e quelli senza alcun disponibile.
+export const bestDates = (days, sessionDays, today, limit = 3) =>
+    Object.keys(days)
+        .filter(date => date >= today && !sessionDays.includes(date) && days[date].Disponibile.length > 0)
+        .sort((a, b) =>
+            days[b].Disponibile.length - days[a].Disponibile.length ||
+            days[b].Forse.length - days[a].Forse.length ||
+            days[a].Assente.length - days[b].Assente.length ||
+            a.localeCompare(b))
+        .slice(0, limit);

@@ -9,7 +9,8 @@ Un'applicazione web elegante e intuitiva costruita in React per gestire e organi
 - **Gestione delle Disponibilità:** I giocatori possono segnare i giorni in cui sono *Disponibili*, *Forse* o *Assenti*.
 - **Inserimento Multiplo:** "Seleziona più giorni" per segnare lo stesso stato su più date in una volta.
 - **Supporto Visivo Immediato:** Corona d'oro con almeno 4 persone disponibili, d'argento se si arriva a 4 contando i *Forse*. Su mobile ogni giorno mostra i disponibili sul totale delle risposte.
-- **Gestione "Master":** L'utente Master ha i poteri per confermare il giorno della Sessione in base alle disponibilità. I permessi sono assegnati lato server (vedi *Come si nomina un Master*).
+- **Gestione "Master":** L'utente Master ha i poteri per confermare il giorno della Sessione in base alle disponibilità. Prima di confermare vede le date migliori, e ogni conferma chiede un secondo tap. I permessi sono assegnati lato server (vedi *Come si nomina un Master*).
+- **Prossima Sessione e Risposte Mancanti:** In alto la prossima sessione confermata; in ogni giorno, chi non ha ancora risposto.
 - **Aggiunta a Google Calendar:** Esportazione veloce al proprio calendario personale con 1-click.
 - **Notifiche Telegram Automatiche:** 
   - Notifica al gruppo quando viene **confermata la sessione**.
@@ -63,6 +64,9 @@ impediscono di modificare le disponibilità altrui e riservano i giorni sessione
 ```bash
 npx firebase-tools deploy --only firestore:rules
 ```
+> Se cambiano sia il sito sia le regole, pubblica prima il sito (`npm run deploy`) e poi le regole:
+> la versione precedente dell'app non riesce a salvare con le regole nuove.
+
 In alternativa si possono incollare a mano in *Firebase Console ➔ Firestore ➔ Regole*.
 
 ### 4. Avvia l'ambiente di sviluppo
@@ -83,7 +87,7 @@ npm run start:emulator
 ```
 In questa modalità il webhook Make è disattivato di proposito.
 
-Le regole di sicurezza hanno una suite di test (29 casi: proprietà degli eventi,
+Le regole di sicurezza hanno una suite di test (36 casi: proprietà degli eventi,
 permessi Master, validazione dei nickname):
 ```bash
 npm run test:rules

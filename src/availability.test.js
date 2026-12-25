@@ -1,4 +1,4 @@
-import { buildGoogleCalendarUrl, dayIndicator, formatDayTitle, groupByDay, notificationFor } from "./availability";
+import { bestDates, buildGoogleCalendarUrl, dayIndicator, daysFromToday, formatDayTitle, groupByDay, mergeEvents, missingPlayers, nextSession, notificationFor } from "./availability";
 
 const day = (disponibile, forse, assente) => ({
     Disponibile: Array(disponibile).fill("x"),
@@ -41,9 +41,47 @@ test("groupByDay accetta anche il vecchio tipo 'Disponibilità Limitata'", () =>
     expect(days["2026-12-30"]).toEqual({ Disponibile: ["Simo"], Forse: ["Marco"], Assente: [] });
 });
 
+test("daysFromToday conta i giorni di calendario anche a cavallo dell'ora legale", () => {
+    expect(daysFromToday("2026-12-26", new Date(2026, 11, 25, 23, 59))).toBe(1);
+    expect(daysFromToday("2027-03-29", new Date(2027, 2, 27, 12))).toBe(2);
+});
+
 test("date leggibili e link Google Calendar", () => {
     const today = new Date(2026, 11, 25);
     expect(formatDayTitle("2026-12-30", today)).toBe("Mercoledì 30 dicembre");
     expect(formatDayTitle("2027-01-01", today)).toBe("Venerdì 1 gennaio 2027");
     expect(buildGoogleCalendarUrl("2026-12-30")).toContain("dates=20261230T210000/20261230T233000");
+});
+
+test("mergeEvents tiene una risposta a testa e preferisce il nuovo ID", () => {
+    const legacy = { id: "abc", date: "2026-12-30", userId: "u1", eventType: "Forse" };
+    const current = { id: "2026-12-30_u1", date: "2026-12-30", userId: "u1", eventType: "Assente" };
+    const other = { id: "2026-12-30_u2", date: "2026-12-30", userId: "u2", eventType: "Forse" };
+    expect(mergeEvents([current, other], [legacy, other])).toEqual([current, other]);
+    expect(mergeEvents([legacy], [current])).toEqual([current]);
+});
+
+test("missingPlayers elenca chi non ha risposto quel giorno", () => {
+    const players = [{ id: "u1", nickname: "Simo" }, { id: "u2", nickname: "Marco" }, { id: "u3", nickname: "Giulia" }];
+    const events = [{ date: "2026-12-30", userId: "u1" }, { date: "2026-12-31", userId: "u2" }];
+    expect(missingPlayers(players, events, "2026-12-30")).toEqual(["Giulia", "Marco"]);
+});
+
+test("nextSession ignora le sessioni passate e conta quella di oggi", () => {
+    expect(nextSession(["2027-01-10", "2026-12-01", "2026-12-25"], "2026-12-25")).toBe("2026-12-25");
+    expect(nextSession(["2026-12-01"], "2026-12-25")).toBeNull();
+});
+
+test("bestDates ordina per disponibili, forse, assenti e vicinanza", () => {
+    const days = {
+        "2026-12-20": day(6, 0, 0), // passata
+        "2026-12-26": day(3, 0, 0),
+        "2026-12-27": day(3, 1, 1),
+        "2026-12-28": day(3, 1, 0),
+        "2026-12-29": day(5, 0, 1),
+        "2026-12-30": day(6, 0, 0), // già sessione
+        "2026-12-31": day(0, 4, 0)  // nessun disponibile
+    };
+    expect(bestDates(days, ["2026-12-30"], "2026-12-25")).toEqual(["2026-12-29", "2026-12-28", "2026-12-27"]);
+    expect(bestDates({}, [], "2026-12-25")).toEqual([]);
 });
