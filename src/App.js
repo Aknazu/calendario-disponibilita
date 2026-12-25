@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback } from "react";
 import Calendar from "./components/Calendar";
 import Auth from "./components/Auth";
-import { CssBaseline, ThemeProvider, Container, Typography, AppBar, Toolbar, Button, IconButton, Dialog, DialogActions, DialogContent, DialogTitle, Box, TextField, Snackbar, Alert, Menu, MenuItem, ListItemIcon, ListItemText, Divider, CircularProgress, Tooltip, Avatar } from "@mui/material";
+import { CssBaseline, ThemeProvider, Container, Typography, AppBar, Toolbar, Button, IconButton, Dialog, DialogActions, DialogContent, DialogTitle, Box, TextField, Snackbar, Alert, Menu, MenuItem, ListItemIcon, ListItemText, Divider, CircularProgress, Tooltip, Avatar, useMediaQuery } from "@mui/material";
 import LogoutIcon from '@mui/icons-material/Logout';
 import StarIcon from '@mui/icons-material/Star';
 import Brightness4Icon from '@mui/icons-material/Brightness4';
@@ -16,16 +16,26 @@ import { lightTheme, darkTheme } from './theme';
 import { NICKNAME_MAX_LENGTH, PENDING_NICKNAME_KEY } from './constants';
 
 function App() {
-    const [user, setUser] = useState(null);
+    // undefined = sessione non ancora verificata, null = nessun utente collegato
+    const [user, setUser] = useState(undefined);
     const [nickname, setNickname] = useState("");
     const [showNicknameDialog, setShowNicknameDialog] = useState(false);
     const [isSavingNickname, setIsSavingNickname] = useState(false);
     const [snackbar, setSnackbar] = useState({ open: false, message: "", severity: "info" });
     const [showLogoutDialog, setShowLogoutDialog] = useState(false);
-    const [darkMode, setDarkMode] = useState(() => {
-        const savedMode = localStorage.getItem("darkMode");
-        return savedMode === "true";
-    });
+    // Finché l'utente non sceglie un tema si segue quello del sistema. La vecchia chiave
+    // "darkMode" veniva scritta anche senza una scelta: solo "true" è affidabile.
+    const [themeChoice, setThemeChoice] = useState(() =>
+        localStorage.getItem("theme") || (localStorage.getItem("darkMode") === "true" ? "dark" : null)
+    );
+    const systemPrefersDark = useMediaQuery("(prefers-color-scheme: dark)", { noSsr: true });
+    const darkMode = themeChoice ? themeChoice === "dark" : systemPrefersDark;
+
+    const toggleTheme = () => {
+        const next = darkMode ? "light" : "dark";
+        localStorage.setItem("theme", next);
+        setThemeChoice(next);
+    };
 
     // Master Mode: assegnata lato server tramite la collection "masters" in Firestore
     const [isMaster, setIsMaster] = useState(false);
@@ -41,7 +51,7 @@ function App() {
     };
 
     useEffect(() => {
-        const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
+        const loadProfile = async (currentUser) => {
             if (!currentUser) {
                 setUser(null);
                 setIsMaster(false);
@@ -72,13 +82,20 @@ function App() {
             }
 
             setIsMaster(await isUserMaster(currentUser.uid));
-        });
+        };
+
+        const unsubscribe = onAuthStateChanged(auth, (currentUser) =>
+            loadProfile(currentUser).catch((error) => {
+                console.error("loadProfile error:", error);
+                setUser(null);
+                showMessage("Impossibile caricare il profilo. Ricarica la pagina.", "error");
+            })
+        );
 
         return () => unsubscribe();
-    }, []);
+    }, [showMessage]);
 
     useEffect(() => {
-        localStorage.setItem("darkMode", darkMode);
         document.body.classList.toggle('dark-mode', darkMode);
     }, [darkMode]);
 
@@ -160,8 +177,8 @@ function App() {
                                         </Box>
                                     </Tooltip>
                                 )}
-                                <IconButton onClick={handleMenuOpen} edge="end" sx={{ ml: 0.5, p: 0.5 }}>
-                                    <Avatar sx={{ width: 34, height: 34, bgcolor: "primary.container", color: "primary.main", fontSize: "0.95rem", fontWeight: 600 }}>
+                                <IconButton onClick={handleMenuOpen} edge="end" aria-label="Menu profilo" sx={{ ml: 0.5, p: 0.5 }}>
+                                    <Avatar sx={{ width: 34, height: 34, bgcolor: darkMode ? "primary.main" : "primary.container", color: darkMode ? "primary.container" : "primary.main", fontSize: "0.95rem", fontWeight: 600 }}>
                                         {(user.nickname || "?").charAt(0).toUpperCase()}
                                     </Avatar>
                                 </IconButton>
@@ -193,7 +210,7 @@ function App() {
                                     </MenuItem>
                                     <Divider />
                                     <MenuItem onClick={() => {
-                                        setDarkMode(!darkMode);
+                                        toggleTheme();
                                         handleMenuClose();
                                     }}>
                                         <ListItemIcon>
@@ -233,8 +250,12 @@ function App() {
                 </AppBar>
             </Box>
             <Container maxWidth="xl" sx={{ p: { xs: 0.5, sm: 2 }, mt: { xs: 1, sm: 2 } }}>
-                {user ? (
-                    <Calendar user={user} darkMode={darkMode} setDarkMode={setDarkMode} showMessage={showMessage} isMaster={isMaster} />
+                {user === undefined ? (
+                    <Box display="flex" justifyContent="center" pt={12}>
+                        <CircularProgress aria-label="Caricamento" />
+                    </Box>
+                ) : user ? (
+                    <Calendar user={user} showMessage={showMessage} isMaster={isMaster} />
                 ) : (
                     <Auth showMessage={showMessage} />
                 )}
@@ -275,7 +296,7 @@ function App() {
                 open={snackbar.open}
                 autoHideDuration={4000}
                 onClose={handleCloseSnackbar}
-                anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
+                anchorOrigin={{ vertical: 'top', horizontal: 'center' }}
             >
                 <Alert onClose={handleCloseSnackbar} severity={snackbar.severity} sx={{ width: '100%', borderRadius: 3 }}>
                     {snackbar.message}

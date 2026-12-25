@@ -5,6 +5,7 @@ export const lightTheme = createTheme({
         mode: "light",
         primary: { main: "#0b57d0", container: "#d3e3fd" }, // M3 Blue
         secondary: { main: "#b3261e", container: "#f9dedc" }, // M3 Red/Error
+        warning: { main: "#b35c00" }, // testo bianco a contrasto 4,5:1
         background: {
             default: "#f8fafd", // M3 Surface
             paper: "#ffffff",
@@ -84,14 +85,6 @@ export const lightTheme = createTheme({
                 },
                 filled: {
                     boxShadow: "none",
-                }
-            }
-        },
-        MuiToggleButtonGroup: {
-            styleOverrides: {
-                root: {
-                    borderRadius: 100,
-                    gap: 8,
                 }
             }
         },
@@ -204,14 +197,6 @@ export const darkTheme = createTheme({
                 },
                 filled: {
                     boxShadow: "none",
-                }
-            }
-        },
-        MuiToggleButtonGroup: {
-            styleOverrides: {
-                root: {
-                    borderRadius: 100,
-                    gap: 8,
                 }
             }
         },

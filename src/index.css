@@ -20,6 +20,10 @@ body {
   --fc-button-active-border-color: #d3e3fd;
   --fc-button-active-text-color: #0b57d0;
   --fc-today-bg-color: rgba(26, 115, 232, 0.04);
+  --status-available: #1e7e34;
+  --status-maybe: #a86500;
+  --status-absent: #c5221f;
+  --session-bg: #fff3cd;
 }
 
 /* Variabili FullCalendar per Dark Mode */
@@ -37,6 +41,10 @@ body.dark-mode {
   --fc-button-active-border-color: #004a77;
   --fc-button-active-text-color: #a8c7fa;
   --fc-today-bg-color: rgba(168, 199, 250, 0.04);
+  --status-available: #5bb974;
+  --status-maybe: #f9c335;
+  --status-absent: #f28b82;
+  --session-bg: #4a3f1c;
 }
 
 /* Correzione bordi del calendario - Stile Google Calendar M3 */
@@ -93,12 +101,8 @@ body.dark-mode .fc-theme-standard .fc-scrollgrid .fc-col-header-cell {
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
 }
 
-.clickable-event {
-  cursor: pointer !important;
-}
-
-.not-clickable-event {
-  cursor: default !important;
+.fc-daygrid-event {
+  cursor: pointer;
 }
 
 /* Header della settimana text */
@@ -127,19 +131,142 @@ body.dark-mode .fc-theme-standard .fc-scrollgrid .fc-col-header-cell {
     /* Ridotto il padding interno */
   }
 
-  .fc .fc-toolbar {
-    flex-direction: column;
-    gap: 10px;
+  .fc .fc-toolbar.fc-header-toolbar {
+    margin-bottom: 8px;
   }
 
   .fc .fc-toolbar-title {
-    font-size: 1.25rem;
+    font-size: 1.2rem;
+    font-weight: 500;
   }
 
   .fc .fc-button-primary {
-    padding: 4px 8px;
-    font-size: 0.8rem;
+    min-width: 40px;
+    min-height: 40px;
+    padding: 4px 10px;
+    font-size: 0.85rem;
   }
+
+  .fc .fc-col-header-cell-cushion {
+    font-size: 0.75rem;
+  }
+
+  .fc .fc-daygrid-body-natural .fc-daygrid-day-events {
+    margin-bottom: 4px;
+  }
+
+  /* Nella cella stretta la casella di selezione prende il posto dell'icona */
+  .fc .bulk-mode-active .fc-daygrid-day-top::after {
+    display: none;
+  }
+}
+
+/* Risposte: pieno = Disponibile, anello = Forse, barra = Assente.
+   La forma le distingue anche senza vedere i colori. */
+.status-dot {
+  display: inline-block;
+  box-sizing: border-box;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.status-dot-Disponibile {
+  background-color: var(--status-available);
+}
+
+.status-dot-Forse {
+  border: 2px solid var(--status-maybe);
+}
+
+.status-dot-Assente {
+  height: 3px;
+  border-radius: 2px;
+  background-color: var(--status-absent);
+}
+
+.MuiTypography-root > .status-dot,
+.legend .status-dot {
+  margin-right: 8px;
+  vertical-align: middle;
+}
+
+/* Riassunto del giorno (celle mobile) */
+.fc .fc-daygrid-event.day-summary {
+  padding: 0;
+  margin: 0;
+  box-shadow: none;
+  color: inherit;
+}
+
+.fc .fc-daygrid-event.day-summary:hover::after {
+  background: none;
+}
+
+.day-summary-content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-height: 34px;
+  color: var(--fc-button-text-color);
+}
+
+.day-summary-count {
+  font-size: 0.9rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.day-summary-dots {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 0 2px;
+}
+
+.day-summary-dots .status-dot {
+  width: 7px;
+}
+
+.day-summary-dots .status-dot:not(.status-dot-Assente) {
+  height: 7px;
+}
+
+/* Legenda */
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.85rem;
+}
+
+.legend li {
+  display: flex;
+  align-items: center;
+}
+
+.legend-crown {
+  margin-right: 6px;
+}
+
+.legend-crown-silver {
+  filter: grayscale(1);
+}
+
+.legend-session {
+  width: 14px;
+  height: 14px;
+  margin-right: 6px;
+  border: 1px solid var(--fc-border-color);
+  border-radius: 4px;
+  background-color: var(--session-bg);
 }
 
 /* Bulk Mode Checkboxes */
@@ -170,77 +297,45 @@ body.dark-mode .fc-theme-standard .fc-scrollgrid .fc-col-header-cell {
   background-repeat: no-repeat;
 }
 
-/* Corone e loghi per le disponibilità */
-.has-big-crown .fc-daygrid-day-top,
-.has-small-crown .fc-daygrid-day-top {
+/* Indicatori del giorno: vedi dayIndicator in availability.js */
+.has-gold-crown .fc-daygrid-day-top,
+.has-silver-crown .fc-daygrid-day-top,
+.has-absence .fc-daygrid-day-top {
   position: relative;
 }
 
-/* 4 o più persone Disponibili (nessun Forse) - Corona d'oro grande */
-.has-big-crown .fc-daygrid-day-top::after {
+.has-gold-crown .fc-daygrid-day-top::after,
+.has-silver-crown .fc-daygrid-day-top::after {
   content: '👑';
   position: absolute;
-  top: 2px;
-  left: 6px;
-  font-size: 16px;
-  z-index: 2;
-  filter: drop-shadow(0px 1px 1px rgba(0, 0, 0, 0.2));
-}
-
-/* 4 o più persone mix Disponibili/Limitate (nessun Forse) - Corona d'argento piccola */
-.has-small-crown .fc-daygrid-day-top::after {
-  content: '♔';
-  position: absolute;
-  top: 2px;
-  left: 6px;
+  top: 4px;
+  left: 4px;
   font-size: 14px;
-  color: #70757a;
-  font-weight: bold;
+  line-height: 1;
   z-index: 2;
-  filter: drop-shadow(0px 1px 1px rgba(0, 0, 0, 0.1));
 }
 
-body.dark-mode .has-small-crown .fc-daygrid-day-top::after {
-  color: #9aa0a6;
+.has-silver-crown .fc-daygrid-day-top::after {
+  filter: grayscale(1);
 }
 
-/* Evitare che le corone si sovrappongano alla checkbox magnetica in modalità Bulk */
-.bulk-mode-active.has-big-crown .fc-daygrid-day-top::after,
-.bulk-mode-active.has-small-crown .fc-daygrid-day-top::after,
-.bulk-mode-active.has-forse-icon .fc-daygrid-day-top::after {
+/* La corona lascia spazio alla casella di selezione */
+.bulk-mode-active .fc-daygrid-day-top::after {
   left: 28px;
 }
 
-/* Giorno grigiastro quando c'è almeno un "Forse" / "Assente" */
-.fc-theme-standard td.has-forse {
+/* Giorno grigio: c'è almeno un assente e il gruppo non raggiunge la corona */
+.fc-theme-standard td.has-absence {
   background-color: #f1f3f4;
 }
 
-body.dark-mode .fc-theme-standard td.has-forse {
+body.dark-mode .fc-theme-standard td.has-absence {
   background-color: #2b2e31;
 }
 
-.has-forse-icon .fc-daygrid-day-top {
-  position: relative;
-}
-
-.has-forse-icon .fc-daygrid-day-top::after {
-  content: '🚫';
-  position: absolute;
-  top: 2px;
-  left: 6px;
-  font-size: 14px;
-  z-index: 2;
-  filter: drop-shadow(0px 1px 1px rgba(0, 0, 0, 0.2));
-}
-
-/* Giorno assegnato come Sessione dal Master (prevale su "has-forse") */
+/* Giorno assegnato come Sessione dal Master (prevale su "has-absence") */
 .fc-theme-standard td.session-day {
-  background-color: #fff3cd !important;
-}
-
-body.dark-mode .fc-theme-standard td.session-day {
-  background-color: #665c3f !important;
+  background-color: var(--session-bg) !important;
 }
 
 /* =========================================
