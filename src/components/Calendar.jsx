@@ -35,8 +35,11 @@ import {
 } from "../availability";
 import { STATUS_COLORS } from "../constants";
 import { Box, Button, Fab, Paper, Typography, useMediaQuery } from "@mui/material";
+import CheckIcon from '@mui/icons-material/Check';
+import CloseIcon from '@mui/icons-material/Close';
 import GroupIcon from '@mui/icons-material/Group';
 import LibraryAddCheckIcon from '@mui/icons-material/LibraryAddCheck';
+import QuestionMarkIcon from '@mui/icons-material/QuestionMark';
 import itLocale from '@fullcalendar/core/locales/it';
 import { useSwipeable } from 'react-swipeable';
 import { useBackToClose } from "../useBackToClose";
@@ -58,8 +61,18 @@ const SWIPE_THRESHOLD = 50;
 
 const CROWNS = { "gold-crown": "crown", "silver-crown": "crown crown-silver" };
 
+const OWN_ICONS = { Disponibile: CheckIcon, Forse: QuestionMarkIcon, Assente: CloseIcon };
+
+// La propria risposta: un simbolo a parte, per non confonderla con il conteggio del gruppo
+const OwnAnswer = ({ type }) => {
+    const Icon = OWN_ICONS[type];
+    if (!Icon) return null;
+    const { bg, text } = STATUS_COLORS[type];
+    return <span className="own-answer" style={{ backgroundColor: bg, color: text }} aria-hidden="true"><Icon fontSize="inherit" /></span>;
+};
+
 // Riassunto del giorno per le celle strette: i disponibili sul totale dei giocatori e un pallino
-// a risposta. La forma del numero dice la propria: pieno, contornato o sottolineato.
+// a risposta. Nell'angolo della cella il simbolo della propria.
 const renderDaySummary = ({ event }) => {
     const { day, ownType, playerCount } = event.extendedProps;
     // Ruotando un tablet la vista cambia un attimo prima degli eventi: per quel giro ci sono ancora i nomi
@@ -72,9 +85,10 @@ const renderDaySummary = ({ event }) => {
     const crown = CROWNS[dayIndicator(day)];
     return (
         <span className="day-summary-content" role="img" aria-label={label}>
+            {ownType && <OwnAnswer type={ownType} />}
             <span className="day-summary-row">
                 {crown && <span className={crown}>👑</span>}
-                <span className={`day-summary-count ${ownType ? `own-${ownType}` : ""}`}>
+                <span className="day-summary-count">
                     {day.Disponibile.length}/{Math.max(answers.length, playerCount)}
                 </span>
             </span>
@@ -489,7 +503,9 @@ const Calendar = ({ user, showMessage, isMaster }) => {
             {EVENT_TYPES.map(type => (
                 <li key={type}><span className={`status-dot status-dot-${type}`} aria-hidden="true" />{type}</li>
             ))}
-            {isMobile && <li><span className="day-summary-count own-Disponibile" aria-hidden="true">3/6</span>&nbsp;Hai risposto</li>}
+            {isMobile && EVENT_TYPES.map(type => (
+                <li key={`own-${type}`}><OwnAnswer type={type} />Tu: {type}</li>
+            ))}
             <li><span className="legend-crown" aria-hidden="true">👑</span>Almeno 4 disponibili</li>
             <li><span className="legend-crown crown-silver" aria-hidden="true">👑</span>Almeno 4 con i forse</li>
             <li><span className="legend-session" aria-hidden="true" />Sessione</li>
