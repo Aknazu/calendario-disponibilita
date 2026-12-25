@@ -54,9 +54,9 @@ export const lightTheme = createTheme({
         MuiAppBar: {
             styleOverrides: {
                 root: {
-                    backgroundColor: "#0b57d0", // primary color
-                    color: "#ffffff",
-                    boxShadow: "0px 4px 20px rgba(0, 0, 0, 0.1)",
+                    backgroundColor: "transparent", // piatta, come Google Calendar
+                    color: "#1f1f1f",
+                    boxShadow: "none",
                     borderBottom: "none",
                 },
             },
@@ -163,9 +163,9 @@ export const darkTheme = createTheme({
         MuiAppBar: {
             styleOverrides: {
                 root: {
-                    backgroundColor: "#004a77", // primary container dark
+                    backgroundColor: "transparent",
                     color: "#e3e3e3",
-                    boxShadow: "0px 4px 20px rgba(0, 0, 0, 0.4)",
+                    boxShadow: "none",
                     borderBottom: "none",
                     backgroundImage: "none",
                 },

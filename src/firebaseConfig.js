@@ -1,24 +1,29 @@
 import { initializeApp } from "firebase/app";
-import { getFirestore, connectFirestoreEmulator } from "firebase/firestore";
+import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, connectFirestoreEmulator } from "firebase/firestore";
 import { getAuth, connectAuthEmulator } from "firebase/auth";
 
-const firebaseConfig = {
-  apiKey: process.env.REACT_APP_API_KEY,
-  authDomain: process.env.REACT_APP_AUTH_DOMAIN,
-  projectId: process.env.REACT_APP_PROJECT_ID,
-  storageBucket: process.env.REACT_APP_STORAGE_BUCKET,
-  messagingSenderId: process.env.REACT_APP_MESSAGING_SENDER_ID,
-  appId: process.env.REACT_APP_APP_ID
-};
+const env = import.meta.env;
 
-const app = initializeApp(firebaseConfig);
+const app = initializeApp({
+  apiKey: env.REACT_APP_API_KEY,
+  authDomain: env.REACT_APP_AUTH_DOMAIN,
+  projectId: env.REACT_APP_PROJECT_ID,
+  storageBucket: env.REACT_APP_STORAGE_BUCKET,
+  messagingSenderId: env.REACT_APP_MESSAGING_SENDER_ID,
+  appId: env.REACT_APP_APP_ID
+});
 
-export const db = getFirestore(app);
+// Copia locale su disco: l'app si apre subito e una risposta data senza rete
+// sopravvive alla chiusura, partendo alla prima apertura con connessione.
+export const db = initializeFirestore(app, {
+  localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() })
+});
 export const auth = getAuth(app);
+auth.languageCode = "it"; // email di Firebase (es. reimposta password) in italiano
 
 // Sviluppo contro gli emulatori Firebase: `npm run start:emulator`.
 // Serve a provare l'app senza toccare i dati di produzione.
-if (process.env.REACT_APP_USE_EMULATOR === "true") {
+if (env.REACT_APP_USE_EMULATOR === "true") {
   connectFirestoreEmulator(db, "127.0.0.1", 8080);
   connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true });
 }

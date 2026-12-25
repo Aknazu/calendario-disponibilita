@@ -8,12 +8,16 @@ Un'applicazione web elegante e intuitiva costruita in React per gestire e organi
 
 - **Gestione delle Disponibilità:** I giocatori possono segnare i giorni in cui sono *Disponibili*, *Forse* o *Assenti*.
 - **Inserimento Multiplo:** "Seleziona più giorni" per segnare lo stesso stato su più date in una volta.
-- **Supporto Visivo Immediato:** Corona d'oro con almeno 4 persone disponibili, d'argento se si arriva a 4 contando i *Forse*. Su mobile ogni giorno mostra i disponibili sul totale delle risposte.
+- **Supporto Visivo Immediato:** Corona d'oro con almeno 4 persone disponibili, d'argento se si arriva a 4 contando i *Forse*. Su mobile ogni giorno mostra i disponibili sul totale dei giocatori, e la forma del numero dice la tua risposta: pieno = *Disponibile*, contornato = *Forse*, sottolineato = *Assente*.
 - **Gestione "Master":** L'utente Master ha i poteri per confermare il giorno della Sessione in base alle disponibilità. Prima di confermare vede le date migliori, e ogni conferma chiede un secondo tap. I permessi sono assegnati lato server (vedi *Come si nomina un Master*).
+- **Giocatori Approvati:** Chi si registra entra solo dopo l'approvazione del Master (*Gestisci i giocatori*).
+- **Orario e Note della Sessione:** Il Master sceglie inizio, fine e note, e può modificarli o annullare la sessione.
+- **Funziona anche Senza Rete:** Una risposta data offline resta sul telefono e parte appena torna la connessione.
 - **Prossima Sessione e Risposte Mancanti:** In alto la prossima sessione confermata; in ogni giorno, chi non ha ancora risposto.
-- **Aggiunta a Google Calendar:** Esportazione veloce al proprio calendario personale con 1-click.
+- **Aggiunta al Calendario:** Google Calendar con un tap, oppure file `.ics` per iPhone e altri.
 - **Notifiche Telegram Automatiche:** 
-  - Notifica al gruppo quando viene **confermata la sessione**.
+  - Notifica al gruppo quando la sessione viene **confermata, modificata o annullata**.
+  - **Sollecito** del Master con i nomi di chi non ha risposto.
   - Notifica automatica non appena viene rilevato per una data il traguardo di **5 giocatori disponibili**.
   - Notifica quando qualcuno **si ritira** da un giorno sessione o da un gruppo già al completo.
 - **Dark Mode Support:** Segue il tema del sistema, oppure si sceglie dal menu profilo.
@@ -23,9 +27,9 @@ Un'applicazione web elegante e intuitiva costruita in React per gestire e organi
 
 ## 🚀 Tecnologie Utilizzate
 
-- **Frontend:** React.js, Material UI (MUI), FullCalendar (per la gestione della griglia mensile e settimanale).
+- **Frontend:** React.js, Vite, Material UI (MUI), FullCalendar (per la gestione della griglia mensile e settimanale).
 - **Backend & Database:** Google Firebase (Firestore per i dati degli eventi e utenti, Firebase Authentication).
-- **Integrazioni:** Webhooks tramite [Make.com](https://make.com) per interagire in totale sicurezza col Bot di Telegram, senza esporre token sensibili nel frontend.
+- **Integrazioni:** Webhooks tramite [Make.com](https://make.com) per il Bot di Telegram, dietro un Cloudflare Worker che accetta solo notifiche dei giocatori approvati.
 
 ---
 
@@ -50,8 +54,8 @@ REACT_APP_STORAGE_BUCKET=il-tuo-bucket.appspot.com
 REACT_APP_MESSAGING_SENDER_ID=1234567890
 REACT_APP_APP_ID=1:12345:web:abcd
 
-# Webhook per ricevere le chiamate da Make.com -> Telegram
-REACT_APP_MAKE_WEBHOOK_URL=https://hook.euX.make.com/...
+# Indirizzo del Cloudflare Worker che inoltra le notifiche (vedi "Notifiche Telegram")
+REACT_APP_NOTIFY_URL=https://calendario-notifiche.TUO-NOME.workers.dev
 ```
 
 > ⚠️ Tutte le variabili `REACT_APP_*` finiscono nel bundle JavaScript pubblico: non
@@ -59,13 +63,18 @@ REACT_APP_MAKE_WEBHOOK_URL=https://hook.euX.make.com/...
 
 ### 3. Pubblica le regole di sicurezza Firestore
 Le regole in `firestore.rules` sono la vera barriera di sicurezza dell'app:
-impediscono di modificare le disponibilità altrui e riservano i giorni sessione ai Master.
+impediscono di modificare le disponibilità altrui, riservano i giorni sessione ai Master
+e lasciano entrare solo i giocatori approvati.
 
 ```bash
-npx firebase-tools deploy --only firestore:rules
+npx firebase-tools deploy --only firestore:rules --project IL-TUO-PROJECT-ID
 ```
 > Se cambiano sia il sito sia le regole, pubblica prima il sito (`npm run deploy`) e poi le regole:
 > la versione precedente dell'app non riesce a salvare con le regole nuove.
+
+> ⚠️ **Prima pubblicazione delle regole con i giocatori approvati:** da quel momento chi non è in
+> `members` resta fuori. Subito dopo, il Master apre l'app e tocca *Giocatori ➔ Approva tutti*
+> (controllando prima i nomi). Agli altri il calendario si riapre da solo.
 
 In alternativa si possono incollare a mano in *Firebase Console ➔ Firestore ➔ Regole*.
 
@@ -79,16 +88,16 @@ L'applicazione girerà su [http://localhost:3000](http://localhost:3000).
 Per lavorare senza toccare i dati di produzione — e senza far partire notifiche
 Telegram vere — avvia prima gli emulatori Firebase:
 ```bash
-npx firebase-tools@13 emulators:start --only firestore,auth
+npx firebase-tools@13 emulators:start --only firestore,auth --project demo-calendario
 ```
 e in un altro terminale:
 ```bash
 npm run start:emulator
 ```
-In questa modalità il webhook Make è disattivato di proposito.
+In questa modalità le notifiche sono disattivate di proposito (vedi `.env.emulator`).
 
-Le regole di sicurezza hanno una suite di test (36 casi: proprietà degli eventi,
-permessi Master, validazione dei nickname):
+Le regole di sicurezza hanno una suite di test (54 casi: proprietà degli eventi,
+giocatori approvati, permessi Master, validazione dei nickname):
 ```bash
 npm run test:rules
 ```
@@ -112,24 +121,38 @@ al browser di scrivere in `masters`: l'unica via è la console.
 
 ---
 
-## 🤖 Come funziona l'Integrazione Telegram (Make.com)
+## 🤖 Notifiche Telegram (Cloudflare Worker + Make.com)
 
-Questa app adotta un approccio sicuro per comunicare con Telegram: non contatta mai la `Telegram Bot API` direttamente via frontend per non rischiare che i token bot finiscano in mani sbagliate. Inviamo invece i dati a un **Webhook Personalizzato** su Make.com.
+Il sito è pubblico, quindi un webhook scritto nel suo codice sarebbe leggibile da tutti. Le notifiche
+passano perciò dal Worker in `worker/`: controlla che chi le manda sia un giocatore approvato (o un
+Master, per gli avvisi sulle sessioni) e solo allora le inoltra a Make.com, che scrive su Telegram.
 
-Il webhook invia un oggetto JSON come questo:
-```json
-{
-  "type": "session_confirmed", // o "five_players"
-  "date": "giovedì 12/05/2026",
-  "master": "NomeMaster",
-  "players": "Pippo, Pluto, Topolino, Paperino, Minni",
-  "origin": "https://tuo-dominio.com"
-}
-```
+### Attivazione
+1. In Make.com crea un **nuovo** webhook nello stesso scenario: quello vecchio è già pubblico.
+2. Controlla `FIREBASE_PROJECT_ID` e `ALLOWED_ORIGIN` in `worker/wrangler.jsonc`, poi pubblica:
+   ```bash
+   npx wrangler deploy --config worker/wrangler.jsonc
+   npx wrangler secret put MAKE_WEBHOOK_URL --config worker/wrangler.jsonc
+   ```
+3. Metti l'indirizzo del Worker in `REACT_APP_NOTIFY_URL` nel file `.env`, togli
+   `REACT_APP_MAKE_WEBHOOK_URL` e ripubblica il sito.
+4. Quando funziona, elimina il vecchio webhook da Make.com.
 
-Lo scenario in Make.com filtra in base al parametro `type`:
-- Se `type ➔ session_confirmed`: Invia al gruppo il recap della sessione convocata dal Master.
-- Se `type ➔ five_players`: Invia al gruppo un alert avvisando che 5 giocatori hanno segnato la disponibilità per un determinato giorno.
+Il Worker riconosce i giocatori dalle regole Firestore nuove: vanno pubblicate prima. Finché
+`REACT_APP_NOTIFY_URL` manca, il sito usa `REACT_APP_MAKE_WEBHOOK_URL` come in passato.
+
+### Tipi di notifica
+Lo scenario Make filtra in base al campo `type`:
+
+| `type` | Campi | Quando |
+| --- | --- | --- |
+| `session_confirmed` | `date`, `master`, `players`, `calendar_url`, `time`, `note` | Sessione confermata |
+| `five_players` | `date`, `players` | 5 disponibili raggiunti |
+| `status_change` | `date`, `player`, `newStatus` | Qualcuno si ritira |
+| `session_updated`, `session_cancelled`, `reminder` | `date`, `text` | Modifica, annullamento, sollecito |
+
+Per gli ultimi tre basta **un solo ramo** in Make: se `text` non è vuoto, invia `text` così com'è.
+Ogni notifica contiene anche `app_url`, l'indirizzo completo del calendario.
 
 ---
 

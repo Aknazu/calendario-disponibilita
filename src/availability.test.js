@@ -1,4 +1,5 @@
-import { bestDates, buildGoogleCalendarUrl, dayIndicator, daysFromToday, formatDayTitle, groupByDay, mergeEvents, missingPlayers, nextSession, notificationFor } from "./availability";
+import { describe, expect, test } from "vitest";
+import { bestDates, buildGoogleCalendarUrl, buildIcs, dayIndicator, daysFromToday, formatDayTitle, groupByDay, mergeEvents, missingPlayers, nextSession, notificationFor } from "./availability";
 
 const day = (disponibile, forse, assente) => ({
     Disponibile: Array(disponibile).fill("x"),
@@ -50,7 +51,7 @@ test("date leggibili e link Google Calendar", () => {
     const today = new Date(2026, 11, 25);
     expect(formatDayTitle("2026-12-30", today)).toBe("Mercoledì 30 dicembre");
     expect(formatDayTitle("2027-01-01", today)).toBe("Venerdì 1 gennaio 2027");
-    expect(buildGoogleCalendarUrl("2026-12-30")).toContain("dates=20261230T210000/20261230T233000");
+    expect(buildGoogleCalendarUrl({ date: "2026-12-30" })).toContain("dates=20261230T210000/20261230T233000");
 });
 
 test("mergeEvents tiene una risposta a testa e preferisce il nuovo ID", () => {
@@ -84,4 +85,24 @@ test("bestDates ordina per disponibili, forse, assenti e vicinanza", () => {
     };
     expect(bestDates(days, ["2026-12-30"], "2026-12-25")).toEqual(["2026-12-29", "2026-12-28", "2026-12-27"]);
     expect(bestDates({}, [], "2026-12-25")).toEqual([]);
+});
+
+test("una sessione che finisce dopo mezzanotte termina il giorno dopo", () => {
+    const session = { date: "2026-12-31", startTime: "20:30", endTime: "00:30", note: "Da Marco & Giulia" };
+    const url = buildGoogleCalendarUrl(session);
+    expect(url).toContain("dates=20261231T203000/20270101T003000");
+    expect(url).toContain("details=Da%20Marco%20%26%20Giulia");
+});
+
+test("buildIcs scrive orari, note con caratteri speciali e righe CRLF", () => {
+    const ics = buildIcs(
+        { date: "2026-12-30", startTime: "21:00", endTime: "23:30", note: "Portare dadi, schede;\nda Marco" },
+        new Date(Date.UTC(2026, 11, 25, 10, 5, 3))
+    );
+    const lines = ics.split("\r\n");
+    expect(lines).toContain("DTSTAMP:20261225T100503Z");
+    expect(lines).toContain("DTSTART:20261230T210000");
+    expect(lines).toContain("DTEND:20261230T233000");
+    expect(lines).toContain("DESCRIPTION:Portare dadi\\, schede\\;\\nda Marco");
+    expect(buildIcs({ date: "2026-12-30" })).not.toContain("DESCRIPTION");
 });

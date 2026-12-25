@@ -2,8 +2,20 @@ import React, { useState } from "react";
 import { TextField, Button, Box, Card, Typography, Divider } from "@mui/material";
 import GoogleIcon from "@mui/icons-material/Google";
 import { auth } from "../firebaseConfig";
-import { signInWithEmailAndPassword, createUserWithEmailAndPassword, signInWithPopup, GoogleAuthProvider } from "firebase/auth";
+import { signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, signInWithPopup, GoogleAuthProvider } from "firebase/auth";
 import { NICKNAME_MAX_LENGTH, PENDING_NICKNAME_KEY } from "../constants";
+
+const AUTH_ERRORS = {
+    "auth/invalid-credential": "Credenziali errate. Se hai effettuato la registrazione con Google, prova ad accedere con quell'opzione.",
+    "auth/invalid-email": "L'indirizzo email non è valido.",
+    "auth/email-already-in-use": "Esiste già un account con questa email. Prova ad accedere, anche con Google.",
+    "auth/weak-password": "La password è troppo debole. Deve contenere almeno 6 caratteri.",
+    "auth/too-many-requests": "Troppi tentativi. Aspetta qualche minuto e riprova.",
+    "auth/network-request-failed": "Connessione assente. Controlla la rete e riprova.",
+    "auth/popup-blocked": "Il browser ha bloccato la finestra di Google. Apri il sito in Chrome o Safari e riprova."
+};
+// Finestra di Google chiusa da chi la stava usando: non è un errore da segnalare
+const CANCELLED = ["auth/popup-closed-by-user", "auth/cancelled-popup-request"];
 
 // Il profilo Firestore viene creato dal listener onAuthStateChanged in App.js:
 // qui ci limitiamo ad autenticare e a passare il nickname scelto.
@@ -14,15 +26,34 @@ const Auth = ({ showMessage }) => {
     const [isRegistering, setIsRegistering] = useState(false);
     const [isSubmitting, setIsSubmitting] = useState(false);
 
+    const showAuthError = (error, fallback) => {
+        if (CANCELLED.includes(error.code)) return;
+        console.error("Errore di autenticazione:", error);
+        showMessage(AUTH_ERRORS[error.code] || fallback, "error");
+    };
+
     const handleLogin = async () => {
         try {
             await signInWithEmailAndPassword(auth, email, password);
         } catch (error) {
-            if (error.code === "auth/invalid-credential") {
-                showMessage("Credenziali errate. Se hai effettuato la registrazione con Google, prova ad accedere con quell'opzione.", "error");
-            } else {
-                showMessage("Errore durante il login.", "error");
-            }
+            showAuthError(error, "Errore durante il login.");
+        }
+    };
+
+    const handlePasswordReset = async () => {
+        if (!email.trim()) {
+            showMessage("Scrivi la tua email qui sopra, poi tocca di nuovo \"Password dimenticata?\".", "warning");
+            return;
+        }
+        setIsSubmitting(true);
+        try {
+            await sendPasswordResetEmail(auth, email.trim());
+            // Non diciamo se l'account esiste: lo saprebbe chiunque provi un indirizzo
+            showMessage("Se esiste un account con questa email, riceverai un link per scegliere una nuova password. Controlla anche lo spam.", "success");
+        } catch (error) {
+            showAuthError(error, "Impossibile inviare l'email. Riprova.");
+        } finally {
+            setIsSubmitting(false);
         }
     };
 
@@ -45,11 +76,7 @@ const Auth = ({ showMessage }) => {
             await createUserWithEmailAndPassword(auth, email, password);
         } catch (error) {
             sessionStorage.removeItem(PENDING_NICKNAME_KEY);
-            if (error.code === "auth/weak-password") {
-                showMessage("La password è troppo debole. Deve contenere almeno 6 caratteri.", "warning");
-            } else {
-                showMessage("Errore durante la registrazione.", "error");
-            }
+            showAuthError(error, "Errore durante la registrazione.");
         }
     };
 
@@ -58,7 +85,7 @@ const Auth = ({ showMessage }) => {
         try {
             await signInWithPopup(auth, provider);
         } catch (error) {
-            showMessage("Errore nel login con Google.", "error");
+            showAuthError(error, "Errore nel login con Google.");
         }
     };
 
@@ -74,13 +101,13 @@ const Auth = ({ showMessage }) => {
             display="flex"
             justifyContent="center"
             alignItems="center"
-            minHeight="calc(100vh - 96px)"
+            minHeight="calc(100dvh - 96px)"
             px={2}
         >
             <Card sx={{ width: "100%", maxWidth: 420, p: { xs: 3, sm: 4 } }}>
                 <Box display="flex" flexDirection="column" alignItems="center" mb={3}>
                     <img
-                        src={process.env.PUBLIC_URL + '/logo192.png'}
+                        src={import.meta.env.BASE_URL + 'logo192.png'}
                         alt="Logo"
                         style={{ width: 56, height: 56, borderRadius: 12, marginBottom: 16 }}
                     />
@@ -137,6 +164,11 @@ const Auth = ({ showMessage }) => {
                     <Button type="submit" variant="contained" color="primary" fullWidth size="large" disabled={isSubmitting} sx={{ mt: 2 }}>
                         {isRegistering ? "Registrati" : "Accedi"}
                     </Button>
+                    {!isRegistering && (
+                        <Button color="primary" fullWidth onClick={handlePasswordReset} disabled={isSubmitting} sx={{ mt: 1 }}>
+                            Password dimenticata?
+                        </Button>
+                    )}
                 </form>
 
                 <Divider sx={{ my: 3 }}>

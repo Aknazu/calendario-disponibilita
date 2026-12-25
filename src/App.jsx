@@ -9,11 +9,17 @@ import Brightness7Icon from '@mui/icons-material/Brightness7';
 import EditIcon from '@mui/icons-material/Edit';
 import { auth } from "./firebaseConfig";
 import { onAuthStateChanged, signOut } from "firebase/auth";
-import { getUserNickname, isNicknameTaken, isUserMaster, saveUserProfile } from "./firestoreService";
-
-
+import { getUserProfile, isNicknameTaken, isSynced, isUserMaster, saveUserProfile, subscribeToOwnMembership } from "./firestoreService";
 import { lightTheme, darkTheme } from './theme';
 import { NICKNAME_MAX_LENGTH, PENDING_NICKNAME_KEY } from './constants';
+
+const Notice = ({ title, text, children }) => (
+    <Box display="flex" flexDirection="column" alignItems="center" textAlign="center" gap={2} pt={10} px={3}>
+        <Typography variant="h5" component="h2" fontWeight={500}>{title}</Typography>
+        <Typography color="text.secondary" maxWidth={420}>{text}</Typography>
+        {children}
+    </Box>
+);
 
 function App() {
     // undefined = sessione non ancora verificata, null = nessun utente collegato
@@ -39,10 +45,14 @@ function App() {
 
     // Master Mode: assegnata lato server tramite la collection "masters" in Firestore
     const [isMaster, setIsMaster] = useState(false);
+    // Approvazione del Master: undefined = non ancora nota
+    const [isMember, setIsMember] = useState(undefined);
+    const [loadFailed, setLoadFailed] = useState(false);
 
     // Identità stabile: Calendar la usa come dipendenza delle sottoscrizioni realtime
     const showMessage = useCallback((message, severity = "info") => {
-        setSnackbar({ open: true, message, severity });
+        // La chiave nuova fa ripartire il timer: senza, un avviso eredita quello del precedente
+        setSnackbar(prev => ({ open: true, message, severity, key: (prev.key || 0) + 1 }));
     }, []);
 
     const handleCloseSnackbar = (event, reason) => {
@@ -52,13 +62,19 @@ function App() {
 
     useEffect(() => {
         const loadProfile = async (currentUser) => {
+            setLoadFailed(false);
+            setIsMember(undefined);
             if (!currentUser) {
                 setUser(null);
                 setIsMaster(false);
                 return;
             }
 
-            let savedNickname = await getUserNickname(currentUser.uid);
+            const [profile, master] = await Promise.all([
+                getUserProfile(currentUser.uid),
+                isUserMaster(currentUser.uid)
+            ]);
+            let savedNickname = profile?.nickname;
 
             // Primo accesso: il nickname scelto in fase di registrazione viaggia
             // via sessionStorage. Il profilo Firestore viene scritto solo qui,
@@ -71,32 +87,42 @@ function App() {
                 }
             }
 
-            if (savedNickname) {
-                await saveUserProfile(currentUser.uid, savedNickname)
+            // Si scrive solo se serve: profilo nuovo o vecchia email da togliere.
+            // Senza await: con la rete assente resterebbe in attesa per sempre.
+            if (savedNickname && (!profile?.nickname || profile.email !== undefined)) {
+                saveUserProfile(currentUser.uid, savedNickname)
                     .catch(error => console.error("saveUserProfile error:", error));
-                setUser({ ...currentUser, nickname: savedNickname });
-            } else {
-                setUser({ ...currentUser, nickname: "Anonimo" });
+            }
+            if (!savedNickname) {
                 setNickname("");
                 setShowNicknameDialog(true);
             }
-
-            setIsMaster(await isUserMaster(currentUser.uid));
+            setIsMaster(master);
+            setUser({ ...currentUser, nickname: savedNickname || "Anonimo" });
         };
 
         const unsubscribe = onAuthStateChanged(auth, (currentUser) =>
             loadProfile(currentUser).catch((error) => {
                 console.error("loadProfile error:", error);
-                setUser(null);
-                showMessage("Impossibile caricare il profilo. Ricarica la pagina.", "error");
+                setLoadFailed(true);
             })
         );
 
         return () => unsubscribe();
-    }, [showMessage]);
+    }, []);
+
+    const userId = user?.uid;
+    useEffect(() => {
+        if (!userId) return;
+        return subscribeToOwnMembership(userId, setIsMember);
+    }, [userId]);
 
     useEffect(() => {
         document.body.classList.toggle('dark-mode', darkMode);
+        // Stessi colori dello script in index.html
+        document.documentElement.style.backgroundColor = darkMode ? "#131314" : "";
+        document.documentElement.style.colorScheme = darkMode ? "dark" : "light";
+        document.querySelector('meta[name="theme-color"]').content = darkMode ? "#131314" : "#f8fafd";
     }, [darkMode]);
 
     const handleLogout = async () => {
@@ -129,11 +155,14 @@ function App() {
                 return;
             }
 
-            await saveUserProfile(user.uid, trimmedNickname);
+            const synced = await isSynced(saveUserProfile(user.uid, trimmedNickname));
             setUser((prevUser) => ({ ...prevUser, nickname: trimmedNickname }));
             setNickname(trimmedNickname);
             setShowNicknameDialog(false);
-            showMessage("Nickname aggiornato con successo!", "success");
+            showMessage(
+                synced ? "Nickname aggiornato con successo!" : "Sei offline: il nickname si aggiorna appena torna la rete.",
+                synced ? "success" : "warning"
+            );
         } catch (error) {
             console.error("handleNicknameUpdate error:", error);
             showMessage("Errore nell'aggiornamento del nickname. Riprova.", "error");
@@ -155,16 +184,16 @@ function App() {
     return (
         <ThemeProvider theme={darkMode ? darkTheme : lightTheme}>
             <CssBaseline />
-            <Box sx={{ p: { xs: 0, sm: 2 }, pb: { xs: 0, sm: 0 } }}>
-                <AppBar position="static" elevation={2} style={{ borderRadius: "20px" }}>
-                    <Toolbar sx={{ flexWrap: "wrap", justifyContent: "space-between", py: { xs: 1, sm: 0 } }}>
-                        <Box display="flex" alignItems="center" gap={1.5} sx={{ flexGrow: { xs: 0, sm: 1 } }}>
+            <Box>
+                <AppBar position="static" elevation={0}>
+                    <Toolbar sx={{ justifyContent: "space-between", gap: 1 }}>
+                        <Box display="flex" alignItems="center" gap={1.5} minWidth={0}>
                             <img
-                                src={process.env.PUBLIC_URL + '/logo192.png'}
+                                src={import.meta.env.BASE_URL + 'logo192.png'}
                                 alt="Logo"
                                 style={{ width: 40, height: 40, borderRadius: 10, boxShadow: "0px 1px 4px rgba(0,0,0,0.2)" }}
                             />
-                            <Typography variant="h6" sx={{ fontSize: { xs: '1.1rem', sm: '1.25rem' }, fontWeight: 500 }}>
+                            <Typography variant="h6" noWrap sx={{ fontSize: { xs: '1.1rem', sm: '1.25rem' }, fontWeight: 500 }}>
                                 Calendario Disponibilità
                             </Typography>
                         </Box>
@@ -249,15 +278,21 @@ function App() {
                     </Toolbar>
                 </AppBar>
             </Box>
-            <Container maxWidth="xl" sx={{ p: { xs: 0.5, sm: 2 }, mt: { xs: 1, sm: 2 } }}>
-                {user === undefined ? (
+            <Container maxWidth="xl" sx={{ p: { xs: 0.5, sm: 2 }, pt: { xs: 0.5, sm: 0.5 } }}>
+                {loadFailed ? (
+                    <Notice title="Connessione assente" text="Non riesco a caricare il tuo profilo. Controlla la rete e riprova.">
+                        <Button variant="contained" onClick={() => window.location.reload()}>Riprova</Button>
+                    </Notice>
+                ) : user === null ? (
+                    <Auth showMessage={showMessage} />
+                ) : user && (isMaster || isMember) ? (
+                    <Calendar user={user} showMessage={showMessage} isMaster={isMaster} />
+                ) : user && isMember === false ? (
+                    <Notice title="Manca l'approvazione del Master" text="Il tuo account è pronto. Appena il Master ti approva, il calendario si apre qui da solo." />
+                ) : (
                     <Box display="flex" justifyContent="center" pt={12}>
                         <CircularProgress aria-label="Caricamento" />
                     </Box>
-                ) : user ? (
-                    <Calendar user={user} showMessage={showMessage} isMaster={isMaster} />
-                ) : (
-                    <Auth showMessage={showMessage} />
                 )}
             </Container>
             <Dialog
@@ -293,6 +328,7 @@ function App() {
             </Dialog>
 
             <Snackbar
+                key={snackbar.key}
                 open={snackbar.open}
                 autoHideDuration={4000}
                 onClose={handleCloseSnackbar}

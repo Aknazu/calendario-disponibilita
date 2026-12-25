@@ -18,6 +18,7 @@ const testEnv = await initializeTestEnvironment({
 const ALICE = "alice-uid";
 const BOB = "bob-uid";
 const MASTER = "master-uid";
+const CARLO = "carlo-uid"; // iscritto ma non ancora approvato
 const eventId = (date, uid) => `${date}_${uid}`;
 
 // Seed dati iniziali bypassando le regole
@@ -27,6 +28,9 @@ await testEnv.withSecurityRulesDisabled(async (ctx) => {
     await setDoc(doc(db, "users", BOB), { nickname: "Bob" });
     await setDoc(doc(db, "users", MASTER), { nickname: "Master" });
     await setDoc(doc(db, "masters", MASTER), { nickname: "Master" });
+    // Il Master volutamente non è in "members": deve funzionare lo stesso
+    await setDoc(doc(db, "members", ALICE), {});
+    await setDoc(doc(db, "members", BOB), {});
     await setDoc(doc(db, "events", eventId("2026-09-01", ALICE)), { userId: ALICE, date: "2026-09-01", eventType: "Disponibile" });
     await setDoc(doc(db, "events", "ev-legacy"), { userId: ALICE, date: "2026-09-02", eventType: "Disponibilità Limitata", nickname: "Alice" });
     await setDoc(doc(db, "sessionDays", "2026-09-01"), { date: "2026-09-01" });
@@ -36,6 +40,7 @@ await testEnv.withSecurityRulesDisabled(async (ctx) => {
 const alice = testEnv.authenticatedContext(ALICE).firestore();
 const bob = testEnv.authenticatedContext(BOB).firestore();
 const master = testEnv.authenticatedContext(MASTER).firestore();
+const carlo = testEnv.authenticatedContext(CARLO).firestore();
 const anon = testEnv.unauthenticatedContext().firestore();
 
 let passed = 0;
@@ -101,7 +106,7 @@ for (let day = 1; day <= 31; day++) {
 }
 await check("Salvataggio di un mese intero in un solo batch", assertSucceeds(bulk.commit()));
 
-await check("Utente loggato legge gli eventi",
+await check("Un membro legge gli eventi",
     assertSucceeds(getDocs(collection(bob, "events"))));
 await check("Utente NON loggato non legge gli eventi",
     assertFails(getDocs(collection(anon, "events"))));
@@ -117,20 +122,59 @@ await check("Nickname vuoto rifiutato",
     assertFails(setDoc(doc(alice, "users", ALICE), { nickname: "" }, { merge: true })));
 await check("Nickname oltre 30 caratteri rifiutato",
     assertFails(setDoc(doc(alice, "users", ALICE), { nickname: "x".repeat(31) }, { merge: true })));
-await check("Utente loggato legge i profili (servono i nickname)",
+await check("Un membro legge i profili (servono i nickname)",
     assertSucceeds(getDoc(doc(bob, "users", ALICE))));
 
 console.log("\n== sessionDays ==");
 await check("Il Master imposta un giorno sessione",
-    assertSucceeds(setDoc(doc(master, "sessionDays", "2026-09-10"), { date: "2026-09-10" })));
+    assertSucceeds(setDoc(doc(master, "sessionDays", "2026-09-10"), { date: "2026-09-10", startTime: "21:00", endTime: "23:30", note: "Da Alice" })));
 await check("Il Master rimuove un giorno sessione",
     assertSucceeds(deleteDoc(doc(master, "sessionDays", "2026-09-10"))));
 await check("Alice NON può impostare un giorno sessione",
     assertFails(setDoc(doc(alice, "sessionDays", "2026-09-11"), { date: "2026-09-11" })));
 await check("Alice NON può cancellare un giorno sessione",
     assertFails(deleteDoc(doc(alice, "sessionDays", "2026-09-01"))));
-await check("Tutti i loggati leggono i giorni sessione",
+await check("I membri leggono i giorni sessione",
     assertSucceeds(getDocs(collection(alice, "sessionDays"))));
+
+console.log("\n== members ==");
+await check("Carlo crea il proprio profilo prima dell'approvazione",
+    assertSucceeds(setDoc(doc(carlo, "users", CARLO), { nickname: "Carlo" })));
+await check("Carlo legge il proprio profilo",
+    assertSucceeds(getDoc(doc(carlo, "users", CARLO))));
+await check("Carlo NON può leggere il profilo di Alice",
+    assertFails(getDoc(doc(carlo, "users", ALICE))));
+await check("Carlo NON può elencare i profili",
+    assertFails(getDocs(collection(carlo, "users"))));
+await check("Carlo NON può leggere gli eventi",
+    assertFails(getDocs(collection(carlo, "events"))));
+await check("Carlo NON può leggere i giorni sessione",
+    assertFails(getDocs(collection(carlo, "sessionDays"))));
+const carloEvent = { userId: CARLO, date: "2026-09-05", eventType: "Disponibile" };
+await check("Carlo NON può segnare una disponibilità",
+    assertFails(setDoc(doc(carlo, "events", eventId("2026-09-05", CARLO)), carloEvent)));
+await check("Carlo controlla la propria approvazione",
+    assertSucceeds(getDoc(doc(carlo, "members", CARLO))));
+await check("Carlo NON può leggere l'elenco membri",
+    assertFails(getDocs(collection(carlo, "members"))));
+await check("Carlo NON può approvarsi da solo",
+    assertFails(setDoc(doc(carlo, "members", CARLO), {})));
+await check("Alice NON può approvare Carlo",
+    assertFails(setDoc(doc(alice, "members", CARLO), {})));
+await check("Alice legge l'elenco membri",
+    assertSucceeds(getDocs(collection(alice, "members"))));
+await check("Il Master elenca gli iscritti senza essere in members",
+    assertSucceeds(getDocs(collection(master, "users"))));
+await check("Il Master approva Carlo",
+    assertSucceeds(setDoc(doc(master, "members", CARLO), {})));
+await check("Carlo, approvato, legge gli eventi",
+    assertSucceeds(getDocs(collection(carlo, "events"))));
+await check("Carlo, approvato, segna una disponibilità",
+    assertSucceeds(setDoc(doc(carlo, "events", eventId("2026-09-05", CARLO)), carloEvent)));
+await check("Il Master rimuove Carlo",
+    assertSucceeds(deleteDoc(doc(master, "members", CARLO))));
+await check("Carlo, rimosso, NON legge più gli eventi",
+    assertFails(getDocs(collection(carlo, "events"))));
 
 console.log("\n== masters ==");
 await check("Alice controlla il proprio stato Master",
